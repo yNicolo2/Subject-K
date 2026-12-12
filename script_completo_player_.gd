@@ -211,6 +211,12 @@ extends CharacterBody3D
 @export var bodycam_material: ShaderMaterial
 @export var motion_smooth_speed := 12.0
 
+@export_group("PS2 filter")
+@export var ps2_filter_enabled := true
+@export var ps2_low_res := Vector2(448, 336)
+@export var ps2_color_levels := 12.0
+@export var ps2_dither := 0.6
+
 @export_group("Linterna")
 @export var flashlight_enabled_default := true
 @export var flashlight_follow_speed := 14.0
@@ -791,6 +797,24 @@ func _process_bullet_raycast() -> void:
 		_spawn_bullet_impact(hit_pos, hit_normal, origin)
 
 
+func _setup_ps2_filter() -> void:
+	if not ps2_filter_enabled or camera == null:
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shader_completo_ps2_filter.gdshader")
+	mat.set_shader_parameter("low_res", ps2_low_res)
+	mat.set_shader_parameter("color_levels", ps2_color_levels)
+	mat.set_shader_parameter("dither_strength", ps2_dither)
+	var rect := ColorRect.new()
+	rect.material = mat
+	rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	add_child(layer)
+	layer.add_child(rect)
+
+
 func _ready() -> void:
 	randomize()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -802,6 +826,7 @@ func _ready() -> void:
 	ammo_in_mag = clampi(ammo_in_mag, 0, maxi(mag_size, 1))
 	_setup_inputs()
 	_setup_viewmodel()
+	_setup_ps2_filter()
 	_setup_muzzle_light()
 	_setup_bullet_impact_resources()
 	_setup_audio_players()
