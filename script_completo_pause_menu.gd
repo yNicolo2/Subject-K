@@ -60,6 +60,8 @@ const PRESET_ORDER: PackedStringArray = ["PATATA", "LOW", "MEDIUM", "HIGH", "ULT
 
 const FPS_ROW_HEIGHT: float = 32.0
 const FPS_CAP_MAX: int = 2000
+const FPS_CAP_SLIDER_MIN: int = 25
+const FPS_CAP_SLIDER_UNLIMITED: int = 801 # valor del slider que equivale a sin límite
 
 const CRIMSON_ACTIVE: Color = Color(0.56, 0.05, 0.04, 0.88)
 const CRIMSON_ACCENT: Color = Color(0.84, 0.14, 0.11, 1.0)
@@ -101,7 +103,8 @@ var _graphics_button: Button = null
 var _sw_crouch: ToggleSwitch = null
 var _sw_fps: ToggleSwitch = null
 var _sw_vsync: ToggleSwitch = null
-var _fps_cap_input: LineEdit = null
+var _fps_cap_label: Label = null
+var _fps_cap_slider: HSlider = null
 var _rows: Dictionary = {}
 
 var _graphics_panel: Control = null
@@ -511,19 +514,9 @@ func _ensure_ui_structure() -> void:
 	_sw_crouch = ToggleSwitch.new()
 	_sw_fps = ToggleSwitch.new()
 	_sw_vsync = ToggleSwitch.new()
-	_fps_cap_input = LineEdit.new()
-	_fps_cap_input.name = "FpsCapInput"
-	_fps_cap_input.max_length = 4
-	_fps_cap_input.placeholder_text = "0"
-	_fps_cap_input.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_fps_cap_input.custom_minimum_size = Vector2(72.0, 22.0)
-	_fps_cap_input.mouse_filter = Control.MOUSE_FILTER_STOP
-	_fps_cap_input.focus_mode = Control.FOCUS_ALL
-
 	set_vbox.add_child(_make_row("crouch", "Crouch Toggle", _sw_crouch))
 	set_vbox.add_child(_make_row("fps", "Show FPS", _sw_fps))
 	set_vbox.add_child(_make_row("vsync", "V-Sync", _sw_vsync))
-	set_vbox.add_child(_make_row("fpscap", "FPS Cap", _fps_cap_input))
 
 	if sens_label == null:
 		sens_label = set_vbox.get_node_or_null("SensLabel") as Label
@@ -541,6 +534,21 @@ func _ensure_ui_structure() -> void:
 	sens_slider.min_value = 0.0002
 	sens_slider.max_value = 0.0120
 	sens_slider.step = 0.0001
+
+	_fps_cap_label = set_vbox.get_node_or_null("FpsCapLabel") as Label
+	if _fps_cap_label == null:
+		_fps_cap_label = Label.new()
+		_fps_cap_label.name = "FpsCapLabel"
+		set_vbox.add_child(_fps_cap_label)
+
+	_fps_cap_slider = set_vbox.get_node_or_null("FpsCapSlider") as HSlider
+	if _fps_cap_slider == null:
+		_fps_cap_slider = HSlider.new()
+		_fps_cap_slider.name = "FpsCapSlider"
+		set_vbox.add_child(_fps_cap_slider)
+	_fps_cap_slider.min_value = FPS_CAP_SLIDER_MIN
+	_fps_cap_slider.max_value = FPS_CAP_SLIDER_UNLIMITED
+	_fps_cap_slider.step = 1
 
 	_volume_label = set_vbox.get_node_or_null("VolumeLabel") as Label
 	if _volume_label == null:
@@ -581,9 +589,9 @@ func _ensure_ui_structure() -> void:
 	var settings_title: Node = set_vbox.get_node_or_null("SettingsTitle")
 	if settings_title != null:
 		ordered.append(settings_title)
-	for name_key in ["crouch", "fps", "vsync", "fpscap"]:
+	for name_key in ["crouch", "fps", "vsync"]:
 		ordered.append(_rows[name_key]["panel"])
-	ordered.append_array([sens_label, sens_slider, _volume_label, _volume_slider, _graphics_button, back_button])
+	ordered.append_array([_fps_cap_label, _fps_cap_slider, sens_label, sens_slider, _volume_label, _volume_slider, _graphics_button, back_button])
 	var order_idx: int = 0
 	for node in ordered:
 		if node != null and node.get_parent() == set_vbox:
@@ -740,7 +748,7 @@ func _make_row(key: String, label_text: String, right_node: Control) -> PanelCon
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	# Los interruptores solo reaccionan al mouse: si tomaran el foco al hacer clic,
 	# se quedaban en estado oscuro ("hover") después de cambiar la opción.
-	panel.focus_mode = Control.FOCUS_ALL if key == "fpscap" else Control.FOCUS_NONE
+	panel.focus_mode = Control.FOCUS_NONE
 
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = ROW_DARK
@@ -785,8 +793,6 @@ func _make_row(key: String, label_text: String, right_node: Control) -> PanelCon
 
 
 func _row_is_focused(key: String) -> bool:
-	if key == "fpscap" and _fps_cap_input != null:
-		return _fps_cap_input.has_focus()
 	var row: Dictionary = _rows[key]
 	var panel: Control = row["panel"]
 	return panel.has_focus()
@@ -830,9 +836,6 @@ func _activate_row(key: String) -> void:
 			_sw_vsync.set_state(not _sw_vsync.is_on, true)
 			_apply_vsync(_sw_vsync.is_on)
 			_save_settings()
-		"fpscap":
-			if _fps_cap_input != null:
-				_fps_cap_input.grab_focus()
 
 
 # Interpola el fondo, el borde, el margen y el color del texto de la fila.
@@ -861,46 +864,6 @@ func _apply_row_t(t: float, key: String) -> void:
 	sb.content_margin_left = lerpf(10.0, 14.0, t)
 
 
-func _style_fps_cap_input() -> void:
-	if _fps_cap_input == null:
-		return
-	var clean_le := StyleBoxFlat.new()
-	clean_le.bg_color = Color(0.04, 0.04, 0.05, 0.65)
-	clean_le.border_width_left = 2
-	clean_le.border_width_top = 1
-	clean_le.border_width_right = 1
-	clean_le.border_width_bottom = 1
-	clean_le.border_color = Color(1.0, 1.0, 1.0, 0.24)
-	clean_le.set_corner_radius_all(0)
-	clean_le.content_margin_left = 6
-	clean_le.content_margin_right = 6
-	clean_le.content_margin_top = 1
-	clean_le.content_margin_bottom = 1
-
-	var active_le := StyleBoxFlat.new()
-	active_le.bg_color = Color(0.22, 0.04, 0.04, 0.80)
-	active_le.border_width_left = 3
-	active_le.border_width_top = 1
-	active_le.border_width_right = 1
-	active_le.border_width_bottom = 1
-	active_le.border_color = CRIMSON_ACCENT
-	active_le.set_corner_radius_all(0)
-	active_le.content_margin_left = 6
-	active_le.content_margin_right = 6
-	active_le.content_margin_top = 1
-	active_le.content_margin_bottom = 1
-
-	_fps_cap_input.add_theme_stylebox_override("normal", clean_le)
-	_fps_cap_input.add_theme_stylebox_override("hover", active_le)
-	_fps_cap_input.add_theme_stylebox_override("focus", active_le)
-	_fps_cap_input.add_theme_color_override("font_color", INK_WHITE)
-	_fps_cap_input.add_theme_color_override("font_placeholder_color", INK_DIM)
-	_fps_cap_input.add_theme_color_override("font_selected_color", INK_WHITE)
-	_fps_cap_input.add_theme_color_override("selection_color", CRIMSON_ACCENT)
-	_fps_cap_input.add_theme_font_size_override("font_size", 15)
-
-
-# Texto descriptivo bajo cada preset, indentado para alinearse con el nombre.
 func _make_preset_desc(preset_name: String) -> Control:
 	var descs: Dictionary = {
 		"PATATA": "For very low-end PCs: 50% scale, no directional shadows, SSAO or glow.",
@@ -1284,7 +1247,12 @@ func _style_horror_interface() -> void:
 		quit_button.text = "EXIT"
 		_style_horror_button(quit_button, 20, true, false)
 
-	_style_fps_cap_input()
+	if _fps_cap_label != null:
+		_fps_cap_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_fps_cap_label.add_theme_color_override("font_color", INK_DIM)
+		_fps_cap_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
+		_fps_cap_label.add_theme_constant_override("shadow_offset_y", 1)
+		_fps_cap_label.add_theme_font_size_override("font_size", 14)
 
 	if sens_label != null:
 		sens_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1300,6 +1268,7 @@ func _style_horror_interface() -> void:
 		_volume_label.add_theme_font_size_override("font_size", 14)
 
 	_style_horror_slider(sens_slider)
+	_style_horror_slider(_fps_cap_slider)
 	_style_horror_slider(_volume_slider)
 
 	if _graphics_button != null:
@@ -1414,19 +1383,8 @@ func _connect_signals() -> void:
 	_reconnect_button_pressed(_graphics_button, _on_graphics_pressed)
 	_reconnect_button_pressed(back_button, _on_back_pressed)
 
-	if _fps_cap_input != null:
-		if not _fps_cap_input.focus_entered.is_connected(_on_fps_cap_focus_entered):
-			_fps_cap_input.focus_entered.connect(_on_fps_cap_focus_entered)
-		if not _fps_cap_input.focus_exited.is_connected(_on_fps_cap_focus_exited):
-			_fps_cap_input.focus_exited.connect(_on_fps_cap_focus_exited)
-		if not _fps_cap_input.mouse_entered.is_connected(_tween_row.bind("fpscap", true)):
-			_fps_cap_input.mouse_entered.connect(_tween_row.bind("fpscap", true))
-		if not _fps_cap_input.mouse_exited.is_connected(_on_row_mouse_exited.bind("fpscap")):
-			_fps_cap_input.mouse_exited.connect(_on_row_mouse_exited.bind("fpscap"))
-		if not _fps_cap_input.text_changed.is_connected(_on_fps_cap_text_changed):
-			_fps_cap_input.text_changed.connect(_on_fps_cap_text_changed)
-		if not _fps_cap_input.text_submitted.is_connected(_on_fps_cap_submitted):
-			_fps_cap_input.text_submitted.connect(_on_fps_cap_submitted)
+	if _fps_cap_slider != null and not _fps_cap_slider.value_changed.is_connected(_on_fps_cap_slider_changed):
+		_fps_cap_slider.value_changed.connect(_on_fps_cap_slider_changed)
 
 	if sens_slider != null and not sens_slider.value_changed.is_connected(_on_sensitivity_changed):
 		sens_slider.value_changed.connect(_on_sensitivity_changed)
@@ -1457,17 +1415,6 @@ func _on_menu_btn_hover(btn: Button, active: bool) -> void:
 	var clean_text: String = _strip_prefix(btn.text)
 	btn.text = ("> " + clean_text) if active else clean_text
 	_animate_hover_state(btn, active, true)
-
-
-func _on_fps_cap_focus_entered() -> void:
-	_tween_row("fpscap", true)
-
-
-func _on_fps_cap_focus_exited() -> void:
-	_tween_row("fpscap", _row_is_hovered("fpscap"))
-	if _syncing_ui or _fps_cap_input == null:
-		return
-	_commit_fps_cap_from_input(_fps_cap_input.text)
 
 
 func _reset_hover_visuals() -> void:
@@ -1578,54 +1525,20 @@ func _apply_fps_cap(cap_value: int) -> void:
 	Engine.max_fps = _fps_cap
 
 
-func _commit_fps_cap_from_input(raw_text: String) -> void:
-	var digits_only: String = ""
-	for i in range(raw_text.length()):
-		var ch: String = raw_text.substr(i, 1)
-		if ch >= "0" and ch <= "9":
-			digits_only += ch
-
-	var parsed_cap: int = 0
-	if digits_only != "":
-		parsed_cap = clampi(int(digits_only), 0, FPS_CAP_MAX)
-
-	_apply_fps_cap(parsed_cap)
-
-	if _fps_cap_input != null:
-		var formatted: String = str(parsed_cap)
-		if _fps_cap_input.text != formatted:
-			var prev_sync: bool = _syncing_ui
-			_syncing_ui = true
-			_fps_cap_input.text = formatted
-			_syncing_ui = prev_sync
-
+func _on_fps_cap_slider_changed(value: float) -> void:
+	var slider_value: int = int(round(value))
+	_apply_fps_cap(0 if slider_value >= FPS_CAP_SLIDER_UNLIMITED else slider_value)
+	_update_fps_cap_label(_fps_cap)
 	if not _syncing_ui:
+		if _sw_vsync != null and _sw_vsync.is_on:
+			_sw_vsync.set_state(false, true)
+			_apply_vsync(false)
 		_save_settings()
 
 
-func _on_fps_cap_text_changed(new_text: String) -> void:
-	if _syncing_ui or _fps_cap_input == null:
-		return
-	var filtered: String = ""
-	for i in range(new_text.length()):
-		var ch: String = new_text.substr(i, 1)
-		if ch >= "0" and ch <= "9":
-			filtered += ch
-	if filtered != new_text:
-		var caret: int = mini(_fps_cap_input.caret_column, filtered.length())
-		_fps_cap_input.text = filtered
-		_fps_cap_input.caret_column = caret
-	if filtered == "":
-		_apply_fps_cap(0)
-	else:
-		_apply_fps_cap(clampi(int(filtered), 0, FPS_CAP_MAX))
-	_save_settings()
-
-
-func _on_fps_cap_submitted(new_text: String) -> void:
-	_commit_fps_cap_from_input(new_text)
-	if _fps_cap_input != null:
-		_fps_cap_input.release_focus()
+func _update_fps_cap_label(cap: int) -> void:
+	if _fps_cap_label != null:
+		_fps_cap_label.text = "FPS Cap: Unlimited" if cap <= 0 else "FPS Cap: %d" % cap
 
 
 func _apply_graphics_preset(preset_name: String) -> void:
@@ -1826,8 +1739,9 @@ func _sync_ui_from_targets() -> void:
 		_sw_fps.set_state(_show_fps, false)
 	if _sw_vsync != null:
 		_sw_vsync.set_state(_vsync_enabled, false)
-	if _fps_cap_input != null:
-		_fps_cap_input.text = str(_fps_cap)
+	if _fps_cap_slider != null:
+		_fps_cap_slider.value = FPS_CAP_SLIDER_UNLIMITED if _fps_cap <= 0 else clampi(_fps_cap, FPS_CAP_SLIDER_MIN, FPS_CAP_SLIDER_UNLIMITED - 1)
+	_update_fps_cap_label(_fps_cap)
 	if _volume_slider != null:
 		_volume_slider.value = _master_volume
 	_update_volume_label(_master_volume)
