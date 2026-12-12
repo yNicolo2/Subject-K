@@ -84,16 +84,16 @@ extends CharacterBody3D
 @export var fire_sounds: Array[AudioStream] = []
 @export var fire_audio_player: AudioStreamPlayer
 @export var fire_pitch_jitter := 0.04
-@export var recoil_kick_z := 0.095
-@export var recoil_kick_y := 0.026
-@export var recoil_kick_pitch := 0.125
-@export var recoil_kick_roll := 0.055
-@export var recoil_cam_pitch := 0.028
+@export var recoil_kick_z := 0.135
+@export var recoil_kick_y := 0.038
+@export var recoil_kick_pitch := 0.18
+@export var recoil_kick_roll := 0.075
+@export var recoil_cam_pitch := 0.042
 @export var recoil_cam_yaw_spread := 0.014
-@export var recoil_climb_pitch_per_shot := 0.016
+@export var recoil_climb_pitch_per_shot := 0.025
 @export var recoil_climb_yaw_per_shot := 0.008
-@export var recoil_climb_max_pitch := 0.14
-@export var recoil_climb_max_yaw := 0.065
+@export var recoil_climb_max_pitch := 0.2
+@export var recoil_climb_max_yaw := 0.08
 @export var recoil_climb_decay := 3.2
 @export var recoil_return_speed := 19.0
 @export var fire_shake_pos := 0.016
@@ -104,8 +104,8 @@ extends CharacterBody3D
 @export var fire_blur_decay := 4.5
 @export var muzzle_light: Light3D
 @export var muzzle_flash_duration := 0.045
-@export var muzzle_light_energy := 6.5
-@export var muzzle_light_range := 4.5
+@export var muzzle_light_energy := 2.2
+@export var muzzle_light_range := 2.6
 @export var muzzle_light_color := Color(1.0, 0.74, 0.42, 1.0)
 
 @export_group("Impacto de bala (Marca y rastro)")
@@ -122,6 +122,17 @@ extends CharacterBody3D
 @export var bullet_tracer_enabled := true
 @export var bullet_tracer_color := Color(1.0, 0.82, 0.52, 0.55)
 @export var bullet_tracer_duration := 0.045
+@export var bullet_smoke_enabled := true
+@export var bullet_smoke_color := Color(0.62, 0.62, 0.6, 0.38)
+@export var bullet_smoke_duration := 0.9
+@export var bullet_smoke_max_radius := 0.09
+@export_group("Humo de boca (Muzzle smoke)")
+@export var muzzle_smoke_enabled := true
+@export var muzzle_smoke_puffs := 3
+@export var muzzle_smoke_color := Color(0.42, 0.42, 0.42, 0.2)
+@export var muzzle_smoke_lifetime := 1.1
+@export var muzzle_smoke_max_size := 0.2
+@export var muzzle_smoke_speed := 0.35
 
 @export_group("Casquillos (Shells)")
 @export var shell_drop_sound: AudioStream
@@ -213,7 +224,7 @@ extends CharacterBody3D
 
 @export_group("PS2 filter")
 @export var ps2_filter_enabled := true
-@export var ps2_low_res := Vector2(448, 336)
+@export var ps2_low_res := Vector2(537.6, 403.2)
 @export var ps2_color_levels := 12.0
 @export var ps2_dither := 0.6
 
@@ -318,6 +329,8 @@ var _muzzle_flash_timer: float = 0.0
 var _bullet_hole_mesh: QuadMesh = null
 var _bullet_hole_material: StandardMaterial3D = null
 var _spawned_bullet_holes: Array[Node3D] = []
+var _smoke_tex: GradientTexture2D = null
+var _smoke_quad: QuadMesh = null
 
 var lean_factor: float = 0.0
 var lean_vel: float = 0.0
@@ -655,6 +668,19 @@ func _setup_bullet_impact_resources() -> void:
 	_bullet_hole_material.metallic = 0.0
 	_bullet_hole_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 
+	var hole_grad := Gradient.new()
+	hole_grad.set_color(0, Color(1, 1, 1, 1))
+	hole_grad.set_color(1, Color(1, 1, 1, 0))
+	hole_grad.add_point(0.8, Color(1, 1, 1, 1))
+	var hole_tex := GradientTexture2D.new()
+	hole_tex.gradient = hole_grad
+	hole_tex.fill = GradientTexture2D.FILL_RADIAL
+	hole_tex.fill_from = Vector2(0.5, 0.5)
+	hole_tex.fill_to = Vector2(1.0, 0.5)
+	hole_tex.width = 64
+	hole_tex.height = 64
+	_bullet_hole_material.albedo_texture = hole_tex
+
 
 func _register_bullet_hole(hole_node: Node3D) -> void:
 	while _spawned_bullet_holes.size() >= maxi(max_bullet_holes, 1):
@@ -779,6 +805,158 @@ func _spawn_bullet_impact(hit_pos: Vector3, hit_normal: Vector3, ray_origin: Vec
 				spark_inst.queue_free()
 		)
 
+	if bullet_smoke_enabled:
+		_spawn_bullet_smoke(hit_pos, n, world_root)
+
+
+func _get_smoke_texture() -> GradientTexture2D:
+	if _smoke_tex != null:
+		return _smoke_tex
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0.9))
+	g.set_color(1, Color(1, 1, 1, 0.0))
+	g.add_point(0.35, Color(1, 1, 1, 0.65))
+	g.add_point(0.7, Color(1, 1, 1, 0.2))
+	_smoke_tex = GradientTexture2D.new()
+	_smoke_tex.gradient = g
+	_smoke_tex.fill = GradientTexture2D.FILL_RADIAL
+	_smoke_tex.fill_from = Vector2(0.5, 0.5)
+	_smoke_tex.fill_to = Vector2(1.0, 0.5)
+	_smoke_tex.width = 128
+	_smoke_tex.height = 128
+	return _smoke_tex
+
+
+# One soft, camera-facing puff that grows, drifts, and fades.
+func _get_smoke_quad() -> QuadMesh:
+	if _smoke_quad == null:
+		_smoke_quad = QuadMesh.new()
+		_smoke_quad.size = Vector2.ONE
+	return _smoke_quad
+
+
+# Unshaded so the muzzle light cannot blow the smoke out to white.
+func _make_smoke_material(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.albedo_texture = _get_smoke_texture()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.no_depth_write = true
+	return mat
+
+
+# Builds shared resources and compiles the shaders used by firing effects
+# before the first shot, so the first trigger pull does not hitch.
+func _prewarm_firing_effects() -> void:
+	if camera == null:
+		return
+	_get_smoke_texture()
+	var root := Node3D.new()
+	camera.add_child(root)
+	root.position = Vector3(0.0, 0.0, -0.3)
+	var probes: Array = [
+		_get_smoke_quad(),
+		SphereMesh.new(),
+		CylinderMesh.new(),
+	]
+	for m in probes:
+		var mi := MeshInstance3D.new()
+		mi.mesh = m
+		mi.scale = Vector3.ONE * 0.0001
+		mi.material_override = _make_smoke_material(Color(1, 1, 1, 0.01))
+		root.add_child(mi)
+	var bright := StandardMaterial3D.new()
+	bright.emission_enabled = true
+	bright.emission = Color(1, 1, 1)
+	bright.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bright.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var bi := MeshInstance3D.new()
+	bi.mesh = SphereMesh.new()
+	bi.scale = Vector3.ONE * 0.0001
+	bi.material_override = bright
+	root.add_child(bi)
+	var probe_light := OmniLight3D.new()
+	probe_light.light_energy = 0.001
+	probe_light.omni_range = 0.1
+	probe_light.shadow_enabled = false
+	root.add_child(probe_light)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(root):
+		root.queue_free()
+
+
+func _spawn_smoke_puff(world_root: Node, pos: Vector3, drift: Vector3, start_size: float, end_size: float, life: float, color: Color, delay: float) -> void:
+	var puff := MeshInstance3D.new()
+	puff.mesh = _get_smoke_quad()
+	var mat := _make_smoke_material(color)
+	puff.material_override = mat
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	world_root.add_child(puff)
+	puff.global_position = pos
+	puff.scale = Vector3.ONE * maxf(start_size, 0.005)
+
+	var dur: float = maxf(life, 0.1)
+	var tw := puff.create_tween()
+	tw.set_parallel(true)
+	var s := tw.tween_property(puff, "scale", Vector3.ONE * maxf(end_size, start_size), dur)
+	s.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	s.set_delay(delay)
+	var m := tw.tween_property(puff, "global_position", pos + drift, dur)
+	m.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	m.set_delay(delay)
+	var a := tw.tween_property(mat, "albedo_color:a", 0.0, dur)
+	a.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	a.set_delay(delay)
+
+	get_tree().create_timer(dur + delay + 0.05).timeout.connect(func() -> void:
+		if is_instance_valid(puff):
+			puff.queue_free()
+	)
+
+
+func _spawn_bullet_smoke(hit_pos: Vector3, n: Vector3, world_root: Node) -> void:
+	var dur: float = maxf(bullet_smoke_duration, 0.1)
+	var base: Vector3 = hit_pos + n * 0.03
+	var wobble := Vector3(randf_range(-0.01, 0.01), randf_range(0.0, 0.01), randf_range(-0.01, 0.01))
+	_spawn_smoke_puff(world_root, base, n * 0.1 + Vector3(0, 0.03, 0) + wobble,
+		0.03, bullet_smoke_max_radius * 2.0, dur, bullet_smoke_color, 0.0)
+	_spawn_smoke_puff(world_root, base, n * 0.06 + wobble,
+		0.02, bullet_smoke_max_radius * 1.3, dur * 0.8, bullet_smoke_color * Color(1, 1, 1, 0.6), 0.04)
+
+
+func _spawn_muzzle_smoke(shot_scale: float) -> void:
+	if camera == null:
+		return
+	var world_root: Node = get_tree().current_scene
+	if world_root == null:
+		world_root = get_parent()
+	if world_root == null:
+		return
+
+	var muzzle_world: Vector3 = muzzle_light.global_position if muzzle_light != null else camera.to_global(Vector3(0.08, -0.06, -0.55))
+	var fwd: Vector3 = (-camera.global_transform.basis.z).normalized()
+	var right: Vector3 = camera.global_transform.basis.x.normalized()
+	var up: Vector3 = camera.global_transform.basis.y.normalized()
+	var life: float = maxf(muzzle_smoke_lifetime, 0.2)
+	var count: int = maxi(muzzle_smoke_puffs, 1)
+
+	for i in count:
+		var t: float = float(i) / float(maxi(count - 1, 1))
+		var spread: Vector3 = right * randf_range(-0.04, 0.04) + up * randf_range(-0.03, 0.03)
+		var pos: Vector3 = muzzle_world + fwd * (0.02 + t * 0.05) + spread
+		var drift: Vector3 = fwd * muzzle_smoke_speed * randf_range(0.7, 1.1) * (0.6 + t * 0.6) \
+			+ up * randf_range(0.06, 0.12) + right * randf_range(-0.04, 0.06)
+		var start_size: float = lerpf(0.05, 0.09, t) * clampf(shot_scale, 0.6, 1.2)
+		var end_size: float = muzzle_smoke_max_size * randf_range(0.8, 1.2) * (0.7 + t * 0.4)
+		var col: Color = muzzle_smoke_color
+		col.a *= randf_range(0.75, 1.0) * (1.0 - t * 0.35)
+		_spawn_smoke_puff(world_root, pos, drift, start_size, end_size, life * randf_range(0.85, 1.15), col, t * 0.035)
+
 
 func _process_bullet_raycast() -> void:
 	if not bullet_impact_enabled or camera == null:
@@ -829,6 +1007,7 @@ func _ready() -> void:
 	_setup_ps2_filter()
 	_setup_muzzle_light()
 	_setup_bullet_impact_resources()
+	call_deferred("_prewarm_firing_effects")
 	_setup_audio_players()
 	_setup_ammo_hud()
 
@@ -1182,7 +1361,7 @@ func _perform_fire() -> void:
 
 	var snap_pitch: float = (recoil_cam_pitch * randf_range(0.85, 1.25) + _recoil_climb_pitch * 0.45) * shot_scale
 	var snap_yaw: float = (randf_range(-recoil_cam_yaw_spread, recoil_cam_yaw_spread) + _recoil_climb_yaw * 0.4) * shot_scale
-	_recoil_cam_pitch = clampf(_recoil_cam_pitch + snap_pitch, 0.0, 0.12)
+	_recoil_cam_pitch = clampf(_recoil_cam_pitch + snap_pitch, 0.0, 0.16)
 	_recoil_cam_yaw = clampf(_recoil_cam_yaw + snap_yaw, -0.07, 0.07)
 
 	_recoil_pos += Vector3(
@@ -1208,6 +1387,9 @@ func _perform_fire() -> void:
 		muzzle_light.light_energy = muzzle_light_energy * randf_range(0.85, 1.15)
 		muzzle_light.visible = true
 		_muzzle_flash_timer = muzzle_flash_duration
+
+	if muzzle_smoke_enabled:
+		_spawn_muzzle_smoke(shot_scale)
 
 	sway.y = clampf(sway.y + snap_pitch * 0.8, -sway_max, sway_max)
 	sway.x = clampf(sway.x - snap_yaw * 0.8 + randf_range(-0.008, 0.008) * shot_scale, -sway_max, sway_max)
