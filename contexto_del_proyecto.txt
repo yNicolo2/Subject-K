@@ -1,7 +1,7 @@
 =====================================================================
 CONTEXTO DEL PROYECTO: SUBJECT K / BodyCam (prototipo)
 Motor: Godot 4.7.2 stable | Renderer: Forward+ | Idioma: Español (chat) / UI en Inglés
-Última actualización: 12/12/2026
+Última actualización: 12/12/2026 (filtro PS2 de cámara)
 =====================================================================
 
 ## 0. PROTOCOLO PARA IA QUE EDITA ESTE PROYECTO (LEER PRIMERO)
@@ -170,6 +170,11 @@ B) player.gd (Player). Controlador FPS/TPS. Es el script más grande; busca
      escala 1.08 al cambiar el número. Recargando se atenúa; sin munición se
      pone en rojo apagado. Visible solo con `is_physics_processing()` y sin
      pausa. El juego no tiene munición de reserva.
+   - Filtro PS2 de cámara (`_setup_ps2_filter`, 12/12/2026): ColorRect con
+     `shader_completo_ps2_filter.gdshader` dentro de un CanvasLayer en capa -1
+     (debajo de toda la UI, encima del 3D). Pixelado a 448×336, dithering Bayer
+     4×4 y posterizado (12 niveles). Exports en grupo "PS2 filter": activado,
+     resolución, niveles y dithering. Se crea en `_ready()` tras `_setup_viewmodel()`.
    - Tercera persona: ELIMINADA el 12/12/2026. Ya no existe la tecla V, el botón
      Back del gamepad, el offset de cámara ni la comprobación de cámara segura.
    - Propiedades que leen otros scripts: `velocity`, `crouching`, `sliding`,
@@ -357,6 +362,7 @@ HECHO (resumen):
     blackout.
 [x] FPS Cap como slider (25–800 + Unlimited) arriba de Sensitivity, con V-Sync
     automático off al moverlo (12/12/2026).
+[x] Filtro PS2 de cámara del jugador (12/12/2026), en capa -1 para no afectar la UI.
 CANCELADO:
 [-] Personaje low poly y su animación (06/12/2026).
 [-] Pipeline TrenchBroom + FuncGodot (09/12/2026).
@@ -405,6 +411,9 @@ PENDIENTE:
   * Filtro PS2 con hint_screen_texture: capturaba el 3D que había debajo del
     splash y dejaba la pantalla estancada. Se eliminó. No usar SCREEN_TEXTURE en
     una capa de UI que debe desaparecer.
+  * Filtro PS2 de cámara (12/12/2026): en la primera versión estaba en capa 100
+    y pixelaba también el splash y los menús. Solución: capa -1, de modo que solo
+    filtra el 3D. Resolución subida a 448×336 por pedido de nitidez.
   * Botón SKIP: no existía en el script. Se añadió en código. Aparece a 1.5 s y
     corta la carga llamando a `_enter_gameplay()`.
   * Textos del splash en inglés (regla de UI del proyecto).
