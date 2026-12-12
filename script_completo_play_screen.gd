@@ -1,7 +1,7 @@
 extends Control
 
-@export var game_version: String = "0.0.7"
-@export var release_stage: String = "APLHA"
+@export var game_version: String = "0.0.9"
+@export var release_stage: String = "ALPHA"
 @export var background_image: Texture2D
 @export var title_font: FontFile
 
@@ -44,6 +44,8 @@ extends Control
 @export var intro_sfx_db: float = -4.0
 @export var gunshot_sfx: AudioStream
 @export var gunshot_sfx_db: float = 0.0
+@export var mfl_logo: Texture2D
+@export var splash_ps2_filter: bool = false
 
 @onready var _dark_backdrop: ColorRect = get_node_or_null("DarkBackdrop") as ColorRect
 @onready var _menu_box: VBoxContainer = get_node_or_null("MenuButtonsBox") as VBoxContainer
@@ -102,6 +104,7 @@ var _changelog_body_label: Label = null
 var _changelog_close_button: Button = null
 var _changelog_tween: Tween = null
 var _changelog_btn_tween: Tween = null
+var _changelog_scroll: ScrollContainer = null
 
 var _quit_prompt_overlay: Control = null
 var _quit_flash_rect: ColorRect = null
@@ -116,10 +119,28 @@ var _muted_world_players_2d: Array[AudioStreamPlayer2D] = []
 
 var _button_tweens: Dictionary = {}
 var _button_base_x: Dictionary = {}
+var _hovered_button: Button = null
+var _panel_tweens: Dictionary = {}
 var _menu_intro_tween: Tween = null
+var _title_tween: Tween = null
+var _title_intro_played: bool = false
 var _blackout_tween: Tween = null
+var _skip_button: Button = null
+var _skip_tween: Tween = null
+var _skip_used: bool = false
+var _splash_layer: ColorRect = null
+var _splash_logo: Control = null
+var _splash_loading_box: VBoxContainer = null
+var _splash_loading_label: Label = null
+var _splash_bar_track: ColorRect = null
+var _splash_bar_fill: ColorRect = null
+var _splash_percent_label: Label = null
+var _splash_done: bool = false
+var _splash_status_label: Label = null
+var _splash_status_index: int = -1
 var _quit_tween: Tween = null
 var _ambience_fade_tween: Tween = null
+var _parallax: Vector2 = Vector2.ZERO
 
 var _game_started: bool = false
 var _in_settings: bool = false
@@ -174,12 +195,12 @@ func _ready() -> void:
 	_build_changelog_ui()
 	_build_quit_confirmation_ui()
 	_configure_blackout_labels()
+	_build_skip_button()
 	_setup_buttons()
 	_reposition_menu_stack()
 	_configure_initial_world_state()
 	_force_cursor_visible()
-	_play_menu_entrance_animation()
-	_start_menu_ambience()
+	_begin_splash()
 
 
 func _notification(what: int) -> void:
@@ -700,6 +721,10 @@ func _build_chapter_select_ui() -> void:
 	_chapter_back_button.pressed.connect(_on_chapter_back_pressed)
 	_chapter_select_box.add_child(_chapter_back_button)
 
+	for cb in [_chapter_1_button, _chapter_2_button, _chapter_3_button, _chapter_back_button]:
+		cb.mouse_entered.connect(_on_button_hover.bind(cb, true))
+		cb.mouse_exited.connect(_on_button_hover.bind(cb, false))
+
 
 func _position_chapter_select() -> void:
 	if _chapter_select_box == null:
@@ -866,6 +891,9 @@ func _refresh_changelog_content() -> void:
 		_changelog_body_label.text = changelog_body
 
 
+# ---------------------------------------------------------------------------
+# CHANGELOG (el texto va en un ScrollContainer: el panel ya no se sale de pantalla)
+# ---------------------------------------------------------------------------
 func _build_changelog_ui() -> void:
 	if _changelog_overlay != null:
 		_changelog_overlay.queue_free()
@@ -894,6 +922,7 @@ func _build_changelog_ui() -> void:
 	_changelog_panel.name = "ChangelogPanel"
 	_changelog_panel.custom_minimum_size = Vector2(560.0, 0.0)
 	_changelog_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_changelog_panel.resized.connect(_on_changelog_panel_resized)
 	center.add_child(_changelog_panel)
 
 	var panel_sb := StyleBoxFlat.new()
@@ -924,17 +953,35 @@ func _build_changelog_ui() -> void:
 	_changelog_header_label.add_theme_font_size_override("font_size", 18)
 	vbox.add_child(_changelog_header_label)
 
+	_changelog_scroll = ScrollContainer.new()
+	_changelog_scroll.name = "ChangelogScroll"
+	_changelog_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_changelog_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_changelog_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_changelog_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	_changelog_scroll.custom_minimum_size = Vector2(500.0, 240.0)
+	_style_changelog_scrollbar(_changelog_scroll)
+	vbox.add_child(_changelog_scroll)
+
+	var pad := MarginContainer.new()
+	pad.name = "ChangelogPad"
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("margin_right", 12)
+	_changelog_scroll.add_child(pad)
+
 	_changelog_body_label = Label.new()
 	_changelog_body_label.name = "ChangelogBody"
 	_changelog_body_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_changelog_body_label.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_changelog_body_label.custom_minimum_size = Vector2(500.0, 0.0)
+	_changelog_body_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_changelog_body_label.remove_theme_font_override("font")
 	_changelog_body_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.88))
 	_changelog_body_label.add_theme_font_size_override("font_size", 15)
-	vbox.add_child(_changelog_body_label)
+	pad.add_child(_changelog_body_label)
 
 	_refresh_changelog_content()
+	_fit_changelog_height()
 
 	_changelog_close_button = Button.new()
 	_changelog_close_button.name = "ChangelogCloseButton"
@@ -943,6 +990,38 @@ func _build_changelog_ui() -> void:
 	_changelog_close_button.custom_minimum_size = Vector2(96.0, 32.0)
 	_changelog_close_button.pressed.connect(_on_changelog_close_pressed)
 	vbox.add_child(_changelog_close_button)
+
+
+func _style_changelog_scrollbar(sc: ScrollContainer) -> void:
+	var vsb: VScrollBar = sc.get_v_scroll_bar()
+	vsb.custom_minimum_size = Vector2(6.0, 0.0)
+	var track := StyleBoxEmpty.new()
+	var grab := StyleBoxFlat.new()
+	grab.bg_color = Color(0.76, 0.25, 0.20, 0.55)
+	grab.set_corner_radius_all(3)
+	var grab_hi := StyleBoxFlat.new()
+	grab_hi.bg_color = Color(0.86, 0.30, 0.25, 0.90)
+	grab_hi.set_corner_radius_all(3)
+	vsb.add_theme_stylebox_override("scroll", track)
+	vsb.add_theme_stylebox_override("scroll_focus", track)
+	vsb.add_theme_stylebox_override("grabber", grab)
+	vsb.add_theme_stylebox_override("grabber_highlight", grab_hi)
+	vsb.add_theme_stylebox_override("grabber_pressed", grab_hi)
+
+
+func _fit_changelog_height() -> void:
+	if _changelog_scroll == null:
+		return
+	var vp_h: float = get_viewport_rect().size.y
+	if vp_h <= 0.0:
+		vp_h = size.y
+	# Cabecera, botón y márgenes ocupan ~160 px; el resto es para el texto
+	_changelog_scroll.custom_minimum_size.y = clampf(vp_h * 0.56, 200.0, 520.0)
+
+
+func _on_changelog_panel_resized() -> void:
+	if _changelog_panel != null:
+		_changelog_panel.pivot_offset = _changelog_panel.size * 0.5
 
 
 func _on_changelog_button_hover(entered: bool) -> void:
@@ -966,25 +1045,21 @@ func _on_changelog_button_pressed() -> void:
 	_in_changelogs = true
 	_in_chapter_select = false
 	_in_chapter_detail = false
-	if _chapter_select_overlay != null:
-		_chapter_select_overlay.visible = false
-	if _chapter_detail_overlay != null:
-		_chapter_detail_overlay.visible = false
+	_fade_hide(_chapter_select_overlay)
+	_fade_hide(_chapter_detail_overlay)
+	_hide_menu_stack()
 	_refresh_changelog_content()
-	if _menu_stack != null:
-		_menu_stack.visible = false
+	_fit_changelog_height()
+	if _changelog_scroll != null:
+		_changelog_scroll.scroll_vertical = 0
 	if _changelog_overlay != null and _changelog_panel != null:
-		_changelog_overlay.visible = true
-		_changelog_overlay.modulate.a = 0.0
-		_changelog_panel.pivot_offset = _changelog_panel.size * 0.5
+		_fade_show(_changelog_overlay, 0.2)
 		_changelog_panel.scale = Vector2(0.95, 0.95)
 		if _changelog_tween != null and _changelog_tween.is_valid():
 			_changelog_tween.kill()
 		_changelog_tween = create_tween()
 		_changelog_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-		_changelog_tween.set_parallel(true)
-		_changelog_tween.tween_property(_changelog_overlay, "modulate:a", 1.0, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-		_changelog_tween.tween_property(_changelog_panel, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+		_changelog_tween.tween_property(_changelog_panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	_force_cursor_visible()
 
 
@@ -992,10 +1067,8 @@ func _on_changelog_close_pressed() -> void:
 	if not _in_changelogs:
 		return
 	_in_changelogs = false
-	if _changelog_overlay != null:
-		_changelog_overlay.visible = false
-	if _menu_stack != null:
-		_menu_stack.visible = true
+	_fade_hide(_changelog_overlay)
+	_show_menu_stack()
 	_play_menu_entrance_animation()
 	_force_cursor_visible()
 
@@ -1147,6 +1220,8 @@ func _reposition_menu_stack() -> void:
 		var stack_h: float = _menu_stack.size.y
 		var target_y: float = maxf(36.0, (vp_size.y - stack_h) * 0.46)
 		_menu_stack.position = Vector2(72.0, target_y)
+		_menu_stack.pivot_offset = _menu_stack.size * 0.5
+	_fit_changelog_height()
 	_position_chapter_select()
 	_position_quit_prompt()
 
@@ -1270,6 +1345,104 @@ func _apply_button_style(btn: Button) -> void:
 	btn.add_theme_font_size_override("font_size", 20)
 
 
+# ---------------------------------------------------------------------------
+# TRANSICIONES DE PANELES
+# ---------------------------------------------------------------------------
+func _kill_panel_tween(node: Control) -> void:
+	var key: int = node.get_instance_id()
+	if _panel_tweens.has(key):
+		var prev: Tween = _panel_tweens[key] as Tween
+		if prev != null and prev.is_valid():
+			prev.kill()
+		_panel_tweens.erase(key)
+
+
+func _fade_show(node: Control, dur: float = 0.2, zoom: bool = false) -> void:
+	if node == null:
+		return
+	_kill_panel_tween(node)
+	node.visible = true
+	node.modulate.a = 0.0
+	node.pivot_offset = node.size * 0.5
+	var tw: Tween = create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.set_parallel(true)
+	tw.tween_property(node, "modulate:a", 1.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	if zoom:
+		node.scale = Vector2(0.985, 0.985)
+		tw.tween_property(node, "scale", Vector2.ONE, dur + 0.06).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+	else:
+		node.scale = Vector2.ONE
+	_panel_tweens[node.get_instance_id()] = tw
+
+
+func _fade_hide(node: Control) -> void:
+	if node == null or not node.visible:
+		return
+	_kill_panel_tween(node)
+	var tw: Tween = create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.tween_property(node, "modulate:a", 0.0, 0.14).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.tween_callback(_finish_hide.bind(node))
+	_panel_tweens[node.get_instance_id()] = tw
+
+
+func _finish_hide(node: Control) -> void:
+	if is_instance_valid(node):
+		node.visible = false
+		node.modulate.a = 1.0
+
+
+func _show_menu_stack() -> void:
+	_fade_show(_menu_stack, 0.24, true)
+
+
+func _hide_menu_stack() -> void:
+	_fade_hide(_menu_stack)
+
+
+func _stagger_reveal(items: Array, base_delay: float = 0.0, step: float = 0.05) -> void:
+	var idx: int = 0
+	for item in items:
+		var c: Control = item as Control
+		if c == null:
+			continue
+		_kill_button_tween(c.get_instance_id())
+		c.pivot_offset = c.size * 0.5
+		c.modulate.a = 0.0
+		c.scale = Vector2(0.94, 0.94)
+		var d: float = base_delay + float(idx) * step
+		var tw: Tween = create_tween()
+		tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		tw.set_parallel(true)
+		tw.tween_property(c, "modulate:a", 1.0, 0.26).set_delay(d).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.tween_property(c, "scale", Vector2.ONE, 0.36).set_delay(d).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		idx += 1
+
+
+# ---------------------------------------------------------------------------
+# BOTONES DEL MENÚ (hover con scale + barra roja; nunca position en hijos de VBox)
+# ---------------------------------------------------------------------------
+func _kill_button_tween(key: int) -> void:
+	if _button_tweens.has(key):
+		var prev: Tween = _button_tweens[key] as Tween
+		if prev != null and prev.is_valid():
+			prev.kill()
+		_button_tweens.erase(key)
+
+
+func _ensure_button_accent(btn: Button) -> void:
+	var accent: ColorRect = btn.get_node_or_null("HoverAccent") as ColorRect
+	if accent == null:
+		accent = ColorRect.new()
+		accent.name = "HoverAccent"
+		btn.add_child(accent)
+	accent.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	accent.offset_right = 0.0
+	accent.color = Color(0.76, 0.25, 0.20, 0.95)
+	accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
 func _setup_buttons() -> void:
 	var buttons: Array[Button] = [_play_button, _settings_button, _quit_button]
 	for btn in buttons:
@@ -1277,7 +1450,6 @@ func _setup_buttons() -> void:
 			_apply_button_style(btn)
 			btn.mouse_filter = Control.MOUSE_FILTER_STOP
 			btn.pivot_offset = Vector2(0.0, btn.size.y * 0.5)
-			_button_base_x[btn.get_instance_id()] = btn.position.x
 			btn.resized.connect(_on_button_resized.bind(btn))
 			btn.mouse_entered.connect(_on_button_hover.bind(btn, true))
 			btn.mouse_exited.connect(_on_button_hover.bind(btn, false))
@@ -1296,25 +1468,24 @@ func _setup_buttons() -> void:
 func _on_button_resized(btn: Button) -> void:
 	if btn != null:
 		btn.pivot_offset = Vector2(0.0, btn.size.y * 0.5)
-		if not _button_base_x.has(btn.get_instance_id()):
-			_button_base_x[btn.get_instance_id()] = btn.position.x
 
 
 func _on_button_hover(btn: Button, entered: bool) -> void:
 	if btn == null or _game_started or _quitting_sequence:
 		return
-	var key: int = btn.get_instance_id()
-	if _button_tweens.has(key):
-		var prev: Tween = _button_tweens[key] as Tween
-		if prev != null and prev.is_valid():
-			prev.kill()
+	if entered:
+		_hovered_button = btn
+	elif _hovered_button == btn:
+		_hovered_button = null
 
-	var base_x: float = float(_button_base_x.get(key, btn.position.x))
-	var target_x: float = (base_x + 8.0) if entered else base_x
+	var key: int = btn.get_instance_id()
+	_kill_button_tween(key)
+	btn.pivot_offset = Vector2(0.0, btn.size.y * 0.5)
 
 	var tw: Tween = create_tween()
 	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	tw.tween_property(btn, "position:x", target_x, 0.14).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+	var target_scale: Vector2 = Vector2(1.035, 1.035) if entered else Vector2.ONE
+	tw.tween_property(btn, "scale", target_scale, 0.24 if entered else 0.30).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	_button_tweens[key] = tw
 
 
@@ -1322,20 +1493,13 @@ func _pulse_button(btn: Button) -> void:
 	if btn == null:
 		return
 	var key: int = btn.get_instance_id()
-	if _button_tweens.has(key):
-		var prev: Tween = _button_tweens[key] as Tween
-		if prev != null and prev.is_valid():
-			prev.kill()
-
-	var base_x: float = float(_button_base_x.get(key, btn.position.x))
+	_kill_button_tween(key)
 	btn.pivot_offset = Vector2(0.0, btn.size.y * 0.5)
-	btn.scale = Vector2(0.97, 0.97)
-
+	btn.scale = Vector2(0.94, 0.94)
+	var rest: Vector2 = Vector2(1.035, 1.035) if _hovered_button == btn else Vector2.ONE
 	var tw: Tween = create_tween()
 	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-	tw.set_parallel(true)
-	tw.tween_property(btn, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(btn, "position:x", base_x, 0.16).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+	tw.tween_property(btn, "scale", rest, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_button_tweens[key] = tw
 
 
@@ -1349,38 +1513,370 @@ func _play_menu_entrance_animation() -> void:
 	_menu_intro_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	_menu_intro_tween.set_parallel(true)
 
+	# Etiqueta del expediente: se escribe letra a letra
 	if _dossier_tag != null:
-		_dossier_tag.modulate.a = 0.0
-		_menu_intro_tween.tween_property(_dossier_tag, "modulate:a", 1.0, 0.45).set_delay(0.04).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_dossier_tag.modulate.a = 1.0
+		_dossier_tag.visible_characters = 0
+		var total_chars: int = _dossier_tag.text.length()
+		_menu_intro_tween.tween_property(_dossier_tag, "visible_characters", total_chars, 0.55).set_delay(0.05).set_trans(Tween.TRANS_LINEAR)
 
+	# Título: la primera vez parpadea como una grabación vieja; después solo se desvanece
 	if _title_label != null:
-		_title_label.modulate.a = 0.0
-		_menu_intro_tween.tween_property(_title_label, "modulate:a", 1.0, 0.50).set_delay(0.08).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_title_label.pivot_offset = Vector2(0.0, _title_label.size.y * 0.5)
+		_title_label.scale = Vector2(1.02, 1.02)
+		_menu_intro_tween.tween_property(_title_label, "scale", Vector2.ONE, 0.9).set_delay(0.10).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		if not _title_intro_played:
+			_title_intro_played = true
+			_title_label.modulate.a = 0.0
+			if _title_tween != null and _title_tween.is_valid():
+				_title_tween.kill()
+			_title_tween = create_tween()
+			_title_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+			_title_tween.tween_interval(0.12)
+			_title_tween.tween_property(_title_label, "modulate:a", 0.40, 0.05)
+			_title_tween.tween_property(_title_label, "modulate:a", 0.06, 0.08)
+			_title_tween.tween_property(_title_label, "modulate:a", 0.85, 0.05)
+			_title_tween.tween_property(_title_label, "modulate:a", 0.20, 0.06)
+			_title_tween.tween_property(_title_label, "modulate:a", 1.0, 0.50).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		else:
+			_title_label.modulate.a = 0.0
+			_menu_intro_tween.tween_property(_title_label, "modulate:a", 1.0, 0.50).set_delay(0.08).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 	if _studio_label != null:
 		_studio_label.modulate.a = 0.0
-		_menu_intro_tween.tween_property(_studio_label, "modulate:a", 0.72, 0.45).set_delay(0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_menu_intro_tween.tween_property(_studio_label, "modulate:a", 0.72, 0.45).set_delay(0.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 	if _version_label != null:
 		_version_label.modulate.a = 0.0
-		_menu_intro_tween.tween_property(_version_label, "modulate:a", 1.0, 0.45).set_delay(0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_menu_intro_tween.tween_property(_version_label, "modulate:a", 1.0, 0.45).set_delay(0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 	if _changelog_button != null:
 		_changelog_button.modulate.a = 0.0
-		_menu_intro_tween.tween_property(_changelog_button, "modulate:a", 0.65, 0.45).set_delay(0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_menu_intro_tween.tween_property(_changelog_button, "modulate:a", 0.65, 0.45).set_delay(0.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 	var buttons: Array[Button] = [_play_button, _settings_button, _quit_button]
 	var idx: int = 0
 	for btn in buttons:
-		if btn != null:
-			var key: int = btn.get_instance_id()
-			var base_x: float = float(_button_base_x.get(key, btn.position.x))
-			btn.modulate.a = 0.0
-			btn.position.x = base_x - 14.0
-			var delay: float = 0.14 + float(idx) * 0.06
-			_menu_intro_tween.tween_property(btn, "modulate:a", 1.0, 0.26).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			_menu_intro_tween.tween_property(btn, "position:x", base_x, 0.32).set_delay(delay).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
-			idx += 1
+		if btn == null:
+			continue
+		_kill_button_tween(btn.get_instance_id())
+		btn.pivot_offset = Vector2(0.0, btn.size.y * 0.5)
+		btn.modulate.a = 0.0
+		btn.scale = Vector2(0.90, 1.0)
+		var delay: float = 0.18 + float(idx) * 0.08
+		_menu_intro_tween.tween_property(btn, "modulate:a", 1.0, 0.28).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_menu_intro_tween.tween_property(btn, "scale", Vector2.ONE, 0.42).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		idx += 1
+
+
+# ---------------------------------------------------------------------------
+# SPLASH: logo MFL sobre negro, carga de ~4 s y luego entra el menú
+# ---------------------------------------------------------------------------
+func _begin_splash() -> void:
+	_splash_done = false
+
+	_splash_layer = ColorRect.new()
+	_splash_layer.name = "SplashLayer"
+	_splash_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_splash_layer.color = Color(0.0, 0.0, 0.0, 1.0)
+	_splash_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_splash_layer)
+
+	var box := VBoxContainer.new()
+	box.name = "SplashBox"
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 34)
+	box.offset_bottom = -30.0
+	_splash_layer.add_child(box)
+
+	# Logo: el que pongas en el Inspector (mfl_logo). Si está vacío, muestra texto.
+	if mfl_logo != null:
+		var tr := TextureRect.new()
+		tr.name = "SplashLogo"
+		tr.texture = mfl_logo
+		tr.custom_minimum_size = Vector2(820.0, 470.0)
+		tr.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if splash_ps2_filter:
+			tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var sheen_sh := Shader.new()
+		sheen_sh.code = """
+shader_type canvas_item;
+uniform float sweep : hint_range(-0.5, 1.5) = -0.5;
+uniform float intensity : hint_range(0.0, 1.0) = 0.55;
+uniform float reveal : hint_range(-0.1, 1.1) = 1.0;
+void fragment() {
+	vec4 cen = texture(TEXTURE, UV);
+	vec4 nb = (texture(TEXTURE, UV + vec2(TEXTURE_PIXEL_SIZE.x, 0.0)) + texture(TEXTURE, UV - vec2(TEXTURE_PIXEL_SIZE.x, 0.0)) + texture(TEXTURE, UV + vec2(0.0, TEXTURE_PIXEL_SIZE.y)) + texture(TEXTURE, UV - vec2(0.0, TEXTURE_PIXEL_SIZE.y))) * 0.25;
+	vec4 sharp = cen + (cen - nb) * 0.7;
+	sharp.rgb = clamp(sharp.rgb, 0.0, 1.0);
+	sharp.a = cen.a;
+	vec4 c = sharp * COLOR;
+	float band = 1.0 - smoothstep(0.0, 0.10, abs(UV.x + UV.y * 0.35 - sweep));
+	float m = 1.0 - smoothstep(reveal - 0.01, reveal + 0.01, UV.x);
+	c.a *= m;
+	c.rgb += band * intensity * c.a;
+	COLOR = c;
+}
+"""
+		var sheen_mat := ShaderMaterial.new()
+		sheen_mat.shader = sheen_sh
+		sheen_mat.set_shader_parameter("sweep", -0.5)
+		sheen_mat.set_shader_parameter("reveal", -0.02)
+		var rev_tw: Tween = create_tween()
+		rev_tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		rev_tw.tween_interval(0.2)
+		rev_tw.tween_method(func(v: float) -> void: sheen_mat.set_shader_parameter("reveal", v), -0.02, 1.02, 1.3).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+		tr.material = sheen_mat
+		var sheen_tw: Tween = create_tween()
+		sheen_tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+		sheen_tw.tween_interval(1.3)
+		sheen_tw.tween_method(func(v: float) -> void: sheen_mat.set_shader_parameter("sweep", v), -0.5, 1.5, 1.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_splash_logo = tr
+	else:
+		var lbl := Label.new()
+		lbl.name = "SplashLogoFallback"
+		lbl.text = "MFL STUDIOS"
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _resolved_title_font != null:
+			lbl.add_theme_font_override("font", _resolved_title_font)
+		lbl.add_theme_font_size_override("font_size", 84)
+		lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+		_splash_logo = lbl
+	box.add_child(_splash_logo)
+	_splash_logo.pivot_offset = Vector2(410.0, 235.0)
+	_splash_logo.modulate.a = 0.0
+	_splash_logo.scale = Vector2(0.86, 0.86)
+
+
+
+	# Bloque de carga (aparece después del logo)
+	_splash_loading_box = VBoxContainer.new()
+	_splash_loading_box.name = "SplashLoading"
+	_splash_loading_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_splash_loading_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_loading_box.add_theme_constant_override("separation", 12)
+	_splash_loading_box.modulate.a = 0.0
+	_splash_layer.add_child(_splash_loading_box)
+	_splash_loading_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_splash_loading_box.offset_left = -220.0
+	_splash_loading_box.offset_right = 220.0
+	_splash_loading_box.offset_top = -150.0
+	_splash_loading_box.offset_bottom = -40.0
+
+	_splash_loading_label = Label.new()
+	_splash_loading_label.name = "SplashLoadingLabel"
+	_splash_loading_label.text = "LOADING"
+	_splash_loading_label.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_splash_loading_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_loading_label.remove_theme_font_override("font")
+	_splash_loading_label.add_theme_font_size_override("font_size", 15)
+	_splash_loading_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.85))
+	_splash_loading_box.add_child(_splash_loading_label)
+
+	_splash_status_label = Label.new()
+	_splash_status_label.name = "SplashStatus"
+	_splash_status_label.text = "Initializing"
+	_splash_status_label.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_splash_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_status_label.remove_theme_font_override("font")
+	_splash_status_label.add_theme_font_size_override("font_size", 13)
+	_splash_status_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.6))
+	_splash_loading_box.add_child(_splash_status_label)
+	_splash_status_index = 0
+
+	_splash_bar_track = ColorRect.new()
+	_splash_bar_track.name = "SplashBarTrack"
+	_splash_bar_track.custom_minimum_size = Vector2(420.0, 2.0)
+	_splash_bar_track.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_splash_bar_track.color = Color(1.0, 1.0, 1.0, 0.16)
+	_splash_bar_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_loading_box.add_child(_splash_bar_track)
+
+	_splash_bar_fill = ColorRect.new()
+	_splash_bar_fill.name = "SplashBarFill"
+	_splash_bar_fill.position = Vector2.ZERO
+	_splash_bar_fill.size = Vector2(0.0, 2.0)
+	_splash_bar_fill.color = Color(1.0, 1.0, 1.0, 0.95)
+	_splash_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_bar_track.add_child(_splash_bar_fill)
+
+	_splash_percent_label = Label.new()
+	_splash_percent_label.name = "SplashPercent"
+	_splash_percent_label.text = "0%"
+	_splash_percent_label.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_splash_percent_label.custom_minimum_size = Vector2(70.0, 0.0)
+	_splash_percent_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_splash_percent_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_splash_percent_label.remove_theme_font_override("font")
+	_splash_percent_label.add_theme_font_size_override("font_size", 14)
+	_splash_percent_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.55))
+	_splash_loading_box.add_child(_splash_percent_label)
+
+	# Pie de marca discreto, aparece al final
+	var footer := Label.new()
+	footer.name = "SplashFooter"
+	footer.text = "© MFL STUDIOS"
+	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	footer.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	footer.offset_left = -200.0
+	footer.offset_right = 200.0
+	footer.offset_top = -36.0
+	footer.offset_bottom = -16.0
+	footer.remove_theme_font_override("font")
+	footer.add_theme_font_size_override("font_size", 13)
+	footer.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.45))
+	footer.modulate.a = 0.0
+	_splash_layer.add_child(footer)
+	var ftw: Tween = create_tween()
+	ftw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	ftw.tween_interval(1.5)
+	ftw.tween_property(footer, "modulate:a", 1.0, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+	# Grano de película muy sutil (casi imperceptible sobre el negro)
+	var grain := ColorRect.new()
+	grain.name = "SplashGrain"
+	grain.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	grain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var grain_sh := Shader.new()
+	grain_sh.code = """
+shader_type canvas_item;
+uniform float amount : hint_range(0.0, 0.1) = 0.035;
+float rnd(vec2 p) {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+void fragment() {
+	float n = rnd(floor(UV * vec2(900.0, 500.0)) + vec2(floor(TIME * 24.0) * 3.1, 0.0));
+	float scan = 0.75 + 0.25 * sin(UV.y * 900.0);
+	COLOR = vec4(vec3(n), amount * scan);
+}
+"""
+	var grain_mat := ShaderMaterial.new()
+	grain_mat.shader = grain_sh
+	grain.material = grain_mat
+	_splash_layer.add_child(grain)
+
+	# Filtro tipo PS2 opcional: baja resolución, colores cuantizados y líneas de escaneo
+	if splash_ps2_filter:
+		var ps2 := ColorRect.new()
+		ps2.name = "SplashPS2Filter"
+		ps2.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		ps2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ps2_sh := Shader.new()
+		ps2_sh.code = """
+shader_type canvas_item;
+uniform float line_alpha : hint_range(0.0, 1.0) = 0.22;
+void fragment() {
+	float scan = step(0.5, fract(SCREEN_UV.y * 270.0));
+	COLOR = vec4(0.0, 0.0, 0.0, scan * line_alpha);
+}
+"""
+		var ps2_mat := ShaderMaterial.new()
+		ps2_mat.shader = ps2_sh
+		ps2.material = ps2_mat
+		_splash_layer.add_child(ps2)
+
+	# Secuencia del logo: entra, destello, se queda, sale
+	var st: Tween = create_tween()
+	st.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	if mfl_logo == null:
+		st.tween_property(_splash_logo, "modulate:a", 1.0, 1.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	else:
+		_splash_logo.modulate.a = 1.0
+	st.parallel().tween_property(_splash_logo, "scale", Vector2.ONE, 1.6).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	st.tween_property(_splash_logo, "scale", Vector2(1.025, 1.025), 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	st.tween_property(_splash_logo, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	st.tween_property(_splash_logo, "modulate", Color(1.35, 1.35, 1.35, 1.0), 0.16).set_trans(Tween.TRANS_SINE)
+	st.tween_property(_splash_logo, "modulate", Color(1.0, 1.0, 1.0, 1.0), 0.40).set_trans(Tween.TRANS_SINE)
+	st.tween_interval(0.2)
+
+	# El bloque de carga entra mientras el logo sale
+	var lt: Tween = create_tween()
+	lt.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	lt.tween_interval(2.6)
+	lt.tween_property(_splash_loading_box, "modulate:a", 1.0, 0.5).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	lt.tween_callback(_start_splash_progress)
+
+
+func _start_splash_progress() -> void:
+	# Pulso del texto LOADING
+	var pulse: Tween = create_tween()
+	pulse.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	pulse.set_loops()
+	pulse.tween_property(_splash_loading_label, "modulate:a", 0.4, 0.7).set_trans(Tween.TRANS_SINE)
+	pulse.tween_property(_splash_loading_label, "modulate:a", 1.0, 0.7).set_trans(Tween.TRANS_SINE)
+
+	# Progreso en tramos con pausas irregulares, como una carga real (~4.4 s)
+	var pt: Tween = create_tween()
+	pt.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	pt.tween_method(_set_splash_progress, 0.0, 0.30, 1.1).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	pt.tween_interval(0.12)
+	pt.tween_method(_set_splash_progress, 0.30, 0.62, 1.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	pt.tween_interval(0.18)
+	pt.tween_method(_set_splash_progress, 0.62, 0.90, 0.9).set_trans(Tween.TRANS_SINE)
+	pt.tween_interval(0.10)
+	pt.tween_method(_set_splash_progress, 0.90, 1.0, 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	pt.tween_interval(0.2)
+	pt.tween_callback(_on_splash_loaded)
+
+
+func _set_splash_progress(v: float) -> void:
+	if _splash_bar_fill != null and _splash_bar_track != null:
+		_splash_bar_fill.size.x = _splash_bar_track.size.x * v
+	if _splash_percent_label != null:
+		_splash_percent_label.text = "%d%%" % int(round(v * 100.0))
+	if _splash_status_label != null:
+		var lines: Array[String] = ["Initializing", "Loading files", "Calibrating audio", "Preparing scene", "Ready"]
+		var idx: int = 0
+		if v >= 0.999:
+			idx = 4
+		elif v >= 0.9:
+			idx = 3
+		elif v >= 0.62:
+			idx = 2
+		elif v >= 0.3:
+			idx = 1
+		if idx != _splash_status_index:
+			_splash_status_index = idx
+			_splash_status_label.text = lines[idx]
+			_splash_status_label.modulate.a = 0.0
+			var stw: Tween = create_tween()
+			stw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+			stw.tween_property(_splash_status_label, "modulate:a", 1.0, 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+func _on_splash_loaded() -> void:
+	if _splash_done or _splash_layer == null:
+		return
+	_splash_done = true
+	if _splash_bar_fill != null:
+		_splash_bar_fill.color = Color(1.0, 1.0, 1.0, 1.0)
+
+	# Se funde el negro y el menú entra por debajo
+	var ft: Tween = create_tween()
+	ft.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	ft.tween_interval(0.25)
+	ft.tween_callback(_finish_splash)
+	ft.tween_property(_splash_layer, "modulate:a", 0.0, 0.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	ft.tween_callback(_free_splash)
+
+
+func _finish_splash() -> void:
+	_play_menu_entrance_animation()
+	_start_menu_ambience()
+
+
+func _free_splash() -> void:
+	if is_instance_valid(_splash_layer):
+		_splash_layer.queue_free()
+	_splash_layer = null
 
 
 func _configure_initial_world_state() -> void:
@@ -1395,6 +1891,9 @@ func _force_cursor_visible() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+# ---------------------------------------------------------------------------
+# FONDO ANIMADO: deriva orgánica, parallax suave y respiración de brillo
+# ---------------------------------------------------------------------------
 func _process(delta: float) -> void:
 	if _game_started:
 		if _blackout != null and _blackout.visible:
@@ -1406,27 +1905,41 @@ func _process(delta: float) -> void:
 
 	_force_cursor_visible()
 	_menu_elapsed += delta
+	if _bg_texture_rect == null or not _bg_texture_rect.visible or _quitting_sequence:
+		return
 
-	if _bg_texture_rect != null:
-		_bg_texture_rect.texture = background_image
-		_bg_texture_rect.visible = background_image != null
-		if _bg_texture_rect.visible and not _quitting_sequence:
-			var vp: Vector2 = get_viewport_rect().size
-			if vp.x <= 0.0:
-				vp = size
-			var wave_x: float = sin(_menu_elapsed * 0.24) * 0.70 + cos(_menu_elapsed * 0.11 + 0.8) * 0.30
-			var wave_y: float = cos(_menu_elapsed * 0.19) * 0.70 + sin(_menu_elapsed * 0.09 + 1.9) * 0.30
-			var breath_scale: float = 1.12 + sin(_menu_elapsed * 0.28) * 0.015
-			_bg_texture_rect.size = vp
-			_bg_texture_rect.pivot_offset = vp * 0.5
-			_bg_texture_rect.scale = Vector2(breath_scale, breath_scale)
-			_bg_texture_rect.rotation = sin(_menu_elapsed * 0.13) * 0.006
-			_bg_texture_rect.position = Vector2(
-				wave_x * (vp.x * 0.028),
-				wave_y * (vp.y * 0.022)
-			)
+	var vp: Vector2 = get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		return
+
+	# Parallax suave: el fondo responde lentamente al mouse
+	var mouse_pos: Vector2 = get_viewport().get_mouse_position()
+	var norm: Vector2 = (mouse_pos / vp - Vector2(0.5, 0.5)) * 2.0
+	norm = norm.clamp(Vector2(-1.0, -1.0), Vector2(1.0, 1.0))
+	_parallax = _parallax.lerp(norm, minf(1.0, delta * 2.0))
+
+	# Deriva orgánica: suma de senos con frecuencias no múltiplas entre sí
+	var t: float = _menu_elapsed
+	var drift: Vector2 = Vector2(
+		sin(t * 0.21) * 0.6 + sin(t * 0.077 + 1.3) * 0.4,
+		cos(t * 0.17) * 0.6 + sin(t * 0.093 + 0.7) * 0.4
+	)
+	var drift_px: Vector2 = Vector2(drift.x * vp.x * 0.022, drift.y * vp.y * 0.018)
+	var parallax_px: Vector2 = Vector2(_parallax.x * vp.x * 0.012, _parallax.y * vp.y * 0.010)
+	_bg_texture_rect.position = drift_px - parallax_px
+
+	var breath_scale: float = 1.12 + sin(t * 0.25) * 0.012
+	_bg_texture_rect.scale = Vector2(breath_scale, breath_scale)
+	_bg_texture_rect.rotation = sin(t * 0.13) * 0.005
+
+	# Brillo que respira muy despacio
+	var light: float = 0.93 + sin(t * 0.4) * 0.04
+	_bg_texture_rect.modulate = Color(light, light, light, 1.0)
 
 
+# ---------------------------------------------------------------------------
+# NAVEGACIÓN
+# ---------------------------------------------------------------------------
 func _on_play_pressed() -> void:
 	if _game_started or _quitting_sequence or _in_chapter_select:
 		return
@@ -1435,21 +1948,14 @@ func _on_play_pressed() -> void:
 	_in_chapter_detail = false
 	_in_changelogs = false
 	_in_quit_confirm = false
-	if _changelog_overlay != null:
-		_changelog_overlay.visible = false
-	if _chapter_detail_overlay != null:
-		_chapter_detail_overlay.visible = false
-	if _quit_prompt_overlay != null:
-		_quit_prompt_overlay.visible = false
-	if _menu_stack != null:
-		_menu_stack.visible = false
+	_fade_hide(_changelog_overlay)
+	_fade_hide(_chapter_detail_overlay)
+	_fade_hide(_quit_prompt_overlay)
+	_hide_menu_stack()
 	if _chapter_select_overlay != null:
 		_position_chapter_select()
-		_chapter_select_overlay.visible = true
-		_chapter_select_overlay.modulate.a = 0.0
-		var tw: Tween = create_tween()
-		tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-		tw.tween_property(_chapter_select_overlay, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_fade_show(_chapter_select_overlay, 0.16)
+		_stagger_reveal([_chapter_1_button, _chapter_2_button, _chapter_3_button, _chapter_back_button], 0.08, 0.06)
 	_force_cursor_visible()
 
 
@@ -1458,12 +1964,9 @@ func _on_chapter_back_pressed() -> void:
 		return
 	_in_chapter_select = false
 	_in_chapter_detail = false
-	if _chapter_detail_overlay != null:
-		_chapter_detail_overlay.visible = false
-	if _chapter_select_overlay != null:
-		_chapter_select_overlay.visible = false
-	if _menu_stack != null:
-		_menu_stack.visible = true
+	_fade_hide(_chapter_detail_overlay)
+	_fade_hide(_chapter_select_overlay)
+	_show_menu_stack()
 	_play_menu_entrance_animation()
 	_force_cursor_visible()
 
@@ -1474,15 +1977,13 @@ func _on_chapter_selected(chapter_num: int) -> void:
 	_in_chapter_detail = true
 	_populate_chapter_detail(chapter_num)
 	if _chapter_detail_overlay != null and _chapter_detail_panel != null:
-		_chapter_detail_overlay.visible = true
-		_chapter_detail_overlay.modulate.a = 0.0
+		_fade_show(_chapter_detail_overlay, 0.18)
 		_chapter_detail_panel.pivot_offset = _chapter_detail_panel.size * 0.5
-		_chapter_detail_panel.scale = Vector2(0.95, 0.95)
+		_chapter_detail_panel.scale = Vector2(0.94, 0.94)
 		var tw: Tween = create_tween()
 		tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-		tw.set_parallel(true)
-		tw.tween_property(_chapter_detail_overlay, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-		tw.tween_property(_chapter_detail_panel, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+		tw.tween_property(_chapter_detail_panel, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_stagger_reveal([_chapter_detail_title_label, _chapter_detail_location_label, _chapter_detail_briefing_label, _chapter_detail_back_button, _chapter_detail_play_button, _chapter_detail_dev_label], 0.12, 0.07)
 	_force_cursor_visible()
 
 
@@ -1490,15 +1991,24 @@ func _on_chapter_detail_back_pressed() -> void:
 	if not _in_chapter_detail:
 		return
 	_in_chapter_detail = false
-	if _chapter_detail_overlay != null:
-		_chapter_detail_overlay.visible = false
+	_fade_hide(_chapter_detail_overlay)
 	_force_cursor_visible()
 
 
 func _on_chapter_detail_play_pressed() -> void:
-	if _selected_chapter != 1:
+	if _selected_chapter != 1 or not _in_chapter_detail or _game_started or _quitting_sequence:
 		return
-	_start_chapter_1()
+	_in_chapter_detail = false
+	_pulse_button(_chapter_detail_play_button)
+	if _chapter_detail_panel == null or _chapter_detail_overlay == null:
+		_start_chapter_1()
+		return
+	var tw: Tween = create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	tw.set_parallel(true)
+	tw.tween_property(_chapter_detail_panel, "scale", Vector2(0.96, 0.96), 0.30).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_IN)
+	tw.tween_property(_chapter_detail_overlay, "modulate:a", 0.0, 0.30).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(_start_chapter_1)
 
 
 func _on_settings_pressed() -> void:
@@ -1515,8 +2025,7 @@ func _on_settings_pressed() -> void:
 		_pause_menu = get_tree().current_scene.find_child("PauseMenu", true, false)
 	if _pause_menu != null and _pause_menu.has_method("open_external_settings"):
 		_in_settings = true
-		if _menu_stack != null:
-			_menu_stack.visible = false
+		_hide_menu_stack()
 		_pause_menu.call("open_external_settings")
 		_force_cursor_visible()
 
@@ -1525,8 +2034,7 @@ func _on_external_settings_closed() -> void:
 	if _game_started or _quitting_sequence:
 		return
 	_in_settings = false
-	if _menu_stack != null:
-		_menu_stack.visible = true
+	_show_menu_stack()
 	_play_menu_entrance_animation()
 	_force_cursor_visible()
 
@@ -1539,21 +2047,14 @@ func _on_quit_pressed() -> void:
 	_in_changelogs = false
 	_in_chapter_select = false
 	_in_chapter_detail = false
-	if _changelog_overlay != null:
-		_changelog_overlay.visible = false
-	if _chapter_select_overlay != null:
-		_chapter_select_overlay.visible = false
-	if _chapter_detail_overlay != null:
-		_chapter_detail_overlay.visible = false
-	if _menu_stack != null:
-		_menu_stack.visible = false
+	_fade_hide(_changelog_overlay)
+	_fade_hide(_chapter_select_overlay)
+	_fade_hide(_chapter_detail_overlay)
+	_hide_menu_stack()
 	if _quit_prompt_overlay != null:
 		_position_quit_prompt()
-		_quit_prompt_overlay.visible = true
-		_quit_prompt_overlay.modulate.a = 0.0
-		var tw: Tween = create_tween()
-		tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-		tw.tween_property(_quit_prompt_overlay, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_fade_show(_quit_prompt_overlay, 0.2)
+		_stagger_reveal([_quit_yes_button, _quit_no_button], 0.10, 0.08)
 	_force_cursor_visible()
 
 
@@ -1561,10 +2062,8 @@ func _on_quit_no_pressed() -> void:
 	if _quitting_sequence:
 		return
 	_in_quit_confirm = false
-	if _quit_prompt_overlay != null:
-		_quit_prompt_overlay.visible = false
-	if _menu_stack != null:
-		_menu_stack.visible = true
+	_fade_hide(_quit_prompt_overlay)
+	_show_menu_stack()
 	_play_menu_entrance_animation()
 	_force_cursor_visible()
 
@@ -1587,8 +2086,7 @@ func _on_quit_yes_pressed() -> void:
 		_chapter_detail_overlay.visible = false
 	if _quit_prompt_overlay != null:
 		_quit_prompt_overlay.visible = false
-	if _menu_stack != null:
-		_menu_stack.visible = false
+	_hide_menu_stack()
 	if _studio_label != null:
 		_studio_label.visible = false
 	if _version_label != null:
@@ -1654,8 +2152,7 @@ func _start_chapter_1() -> void:
 	if _menu_intro_tween != null and _menu_intro_tween.is_valid():
 		_menu_intro_tween.kill()
 
-	if _menu_stack != null:
-		_menu_stack.visible = false
+	_hide_menu_stack()
 	if _chapter_select_overlay != null:
 		_chapter_select_overlay.visible = false
 	if _chapter_detail_overlay != null:
@@ -1682,6 +2179,7 @@ func _start_chapter_1() -> void:
 	if _sfx_player != null and _sfx_player.stream != null:
 		_sfx_player.play()
 
+	_schedule_skip_button()
 	var random_load_time: float = randf_range(6.0, 12.0)
 
 	if _blackout != null:
@@ -1698,7 +2196,8 @@ func _start_chapter_1() -> void:
 	if _location_label != null:
 		_location_label.modulate.a = 0.0
 	if _briefing_label != null:
-		_briefing_label.modulate.a = 0.0
+		_briefing_label.modulate.a = 1.0
+		_briefing_label.visible_characters = 0
 	if _load_bar_track != null:
 		_load_bar_track.modulate.a = 0.0
 	if _load_bar_fill != null:
@@ -1716,7 +2215,7 @@ func _start_chapter_1() -> void:
 	if _location_label != null:
 		_blackout_tween.tween_property(_location_label, "modulate:a", 1.0, 0.65).set_delay(0.25).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	if _briefing_label != null:
-		_blackout_tween.tween_property(_briefing_label, "modulate:a", 1.0, 0.80).set_delay(0.60).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_blackout_tween.tween_property(_briefing_label, "visible_characters", _briefing_label.text.length(), 2.4).set_delay(0.60).set_trans(Tween.TRANS_LINEAR)
 	if _load_bar_track != null:
 		_blackout_tween.tween_property(_load_bar_track, "modulate:a", 1.0, 0.50).set_delay(0.75).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	if _load_bar_fill != null and _load_bar_track != null:
@@ -1724,6 +2223,116 @@ func _start_chapter_1() -> void:
 		_blackout_tween.tween_property(_load_bar_fill, "size:x", _load_bar_track.size.x, bar_dur).set_delay(0.75).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 	_blackout_tween.chain().tween_callback(_enter_gameplay)
+
+
+func _build_skip_button() -> void:
+	if _blackout == null:
+		return
+	_skip_button = Button.new()
+	_skip_button.name = "SkipLoadButton"
+	_skip_button.text = "SKIP"
+	_skip_button.visible = false
+	_skip_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_skip_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_skip_button.offset_left = -90.0
+	_skip_button.offset_right = 90.0
+	_skip_button.offset_top = 84.0
+	_skip_button.offset_bottom = 128.0
+	_skip_button.flat = false
+	_skip_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skip_button.custom_minimum_size = Vector2(180.0, 44.0)
+	_skip_button.remove_theme_font_override("font")
+	_skip_button.add_theme_font_size_override("font_size", 18)
+	_skip_button.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.9))
+	_skip_button.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
+	_skip_button.add_theme_color_override("font_pressed_color", Color(1.0, 1.0, 1.0, 1.0))
+	_skip_button.add_theme_color_override("font_focus_color", Color(1.0, 1.0, 1.0, 1.0))
+	_skip_button.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.95))
+	_skip_button.add_theme_constant_override("shadow_offset_y", 2)
+
+	var skip_normal := StyleBoxFlat.new()
+	skip_normal.bg_color = Color(0.03, 0.032, 0.038, 0.55)
+	skip_normal.border_width_left = 1
+	skip_normal.border_width_top = 1
+	skip_normal.border_width_right = 1
+	skip_normal.border_width_bottom = 1
+	skip_normal.border_color = Color(1.0, 1.0, 1.0, 0.55)
+	skip_normal.set_corner_radius_all(3)
+	skip_normal.content_margin_left = 12
+	skip_normal.content_margin_right = 12
+	skip_normal.content_margin_top = 8
+	skip_normal.content_margin_bottom = 8
+
+	var skip_hover := skip_normal.duplicate() as StyleBoxFlat
+	skip_hover.bg_color = Color(1.0, 1.0, 1.0, 0.10)
+	skip_hover.border_color = Color(1.0, 1.0, 1.0, 0.95)
+
+	_skip_button.add_theme_stylebox_override("normal", skip_normal)
+	_skip_button.add_theme_stylebox_override("hover", skip_hover)
+	_skip_button.add_theme_stylebox_override("pressed", skip_hover)
+	_skip_button.add_theme_stylebox_override("focus", skip_hover)
+	_skip_button.pressed.connect(_on_skip_pressed)
+	_skip_button.mouse_entered.connect(_on_skip_hover.bind(true))
+	_skip_button.mouse_exited.connect(_on_skip_hover.bind(false))
+	_blackout.add_child(_skip_button)
+
+
+func _schedule_skip_button() -> void:
+	if _skip_button == null:
+		return
+	_skip_used = false
+	if _skip_tween != null and _skip_tween.is_valid():
+		_skip_tween.kill()
+	_skip_button.visible = false
+	_skip_button.modulate.a = 0.0
+	_skip_tween = create_tween()
+	_skip_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_skip_tween.tween_interval(1.5)
+	_skip_tween.tween_callback(func() -> void:
+		_skip_button.visible = true
+	)
+	_skip_tween.tween_property(_skip_button, "modulate:a", 1.0, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+func _on_skip_hover(entered: bool) -> void:
+	if _skip_button == null or not _skip_button.visible:
+		return
+	_skip_button.pivot_offset = _skip_button.size * 0.5
+	var tw: Tween = create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	if entered:
+		tw.tween_property(_skip_button, "scale", Vector2(1.08, 1.08), 0.34).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	else:
+		tw.tween_property(_skip_button, "scale", Vector2.ONE, 0.26).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+
+
+func _on_skip_pressed() -> void:
+	if _skip_used or not _game_started or _quitting_sequence:
+		return
+	_skip_used = true
+	_skip_loading()
+
+
+# Corta la carga: mata el tween del blackout y entra al juego de inmediato
+func _skip_loading() -> void:
+	if _blackout_tween != null and _blackout_tween.is_valid():
+		_blackout_tween.kill()
+	if _skip_tween != null and _skip_tween.is_valid():
+		_skip_tween.kill()
+	if _skip_button != null:
+		_skip_button.visible = false
+	if _black_rect != null:
+		_black_rect.modulate.a = 1.0
+	if _location_label != null:
+		_location_label.modulate.a = 1.0
+	if _briefing_label != null:
+		_briefing_label.modulate.a = 1.0
+		_briefing_label.visible_characters = -1
+	if _load_bar_track != null:
+		_load_bar_track.modulate.a = 1.0
+	if _load_bar_fill != null and _load_bar_track != null:
+		_load_bar_fill.size.x = _load_bar_track.size.x
+	_enter_gameplay()
 
 
 func _enter_gameplay() -> void:
@@ -1760,4 +2369,3 @@ func _set_pause_menu_blocked(blocked: bool) -> void:
 	if ctrl != null and not blocked:
 		ctrl.visible = false
 	_pause_menu.set_process_unhandled_input(not blocked)
-	_pause_menu.set_process_input(not blocked)

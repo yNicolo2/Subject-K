@@ -171,13 +171,6 @@ extends CharacterBody3D
 @export var reload_tilt_roll := 0.24
 @export var reload_tilt_pitch := -0.14
 
-@export_group("Tercera persona (V)")
-@export var third_person_enabled_default := false
-@export var third_person_distance := 1.05
-@export var third_person_height := 0.12
-@export var third_person_side_offset := 0.3
-@export var third_person_cam_speed := 18.0
-
 @export_group("Head bob")
 @export var bob_freq := 2.15
 @export var sprint_bob_freq_mult := 1.18
@@ -328,9 +321,6 @@ var _prev_wall_blocked: bool = false
 var _lean_bump: float = 0.0
 var _lean_bump_vel: float = 0.0
 
-var third_person_view: bool = false
-var _tp_blend: float = 0.0
-var _tp_cam_offset: Vector3 = Vector3.ZERO
 
 var flashlight_on: bool = true
 var _flashlight_base_pos: Vector3 = Vector3.ZERO
@@ -344,6 +334,16 @@ var _vm_pos_offset: Vector3 = Vector3.ZERO
 var _vm_rot_offset: Vector3 = Vector3.ZERO
 var _vm_wall_prox: float = 0.0
 var _vm_bob_phase: float = 0.0
+var _fl_base_energy: float = 1.0
+var _fl_warmup: float = 1.0
+var _fl_flicker_time: float = 0.0
+var _fl_jolt: float = 0.0
+var _ammo_root: CanvasLayer = null
+var _ammo_ctrl: Control = null
+var _ammo_number: Label = null
+var _ammo_max: Label = null
+var _ammo_prev_count: int = -1
+var _ammo_punch_tween: Tween = null
 
 
 func _lean_sign() -> float:
@@ -799,19 +799,119 @@ func _ready() -> void:
 	capsule = col.shape.duplicate() as CapsuleShape3D
 	col.shape = capsule
 	cur_height = stand_height
-	third_person_view = third_person_enabled_default
-	_tp_blend = 1.0 if third_person_view else 0.0
 	ammo_in_mag = clampi(ammo_in_mag, 0, maxi(mag_size, 1))
 	_setup_inputs()
 	_setup_viewmodel()
 	_setup_muzzle_light()
 	_setup_bullet_impact_resources()
 	_setup_audio_players()
+	_setup_ammo_hud()
 
 	if flashlight != null:
 		_flashlight_base_pos = flashlight.position
 		flashlight_on = flashlight_enabled_default
 		flashlight.visible = flashlight_on
+		_fl_base_energy = flashlight.light_energy
+
+
+func _update_flashlight_realism(delta: float) -> void:
+	if flashlight == null or not flashlight_on:
+		return
+	_fl_flicker_time += delta
+	# Calentamiento: al encender, parpadea unos 0.2 s antes de estabilizarse
+	_fl_warmup = minf(1.0, _fl_warmup + delta * 4.5)
+	var warm_mult: float = 1.0
+	if _fl_warmup < 1.0:
+		warm_mult = _fl_warmup * randf_range(0.25, 1.0)
+	# Zumbido eléctrico muy leve, de baja amplitud
+	var hum: float = sin(_fl_flicker_time * 23.0) * sin(_fl_flicker_time * 7.3 + 1.1)
+	var idle_mult: float = 1.0 - maxf(0.0, hum) * 0.04
+	# Sacudidas (aterrizar, golpe de lean) y microcortes ocasionales
+	if absf(land_vel) > 1.2 or absf(_lean_bump) > 0.04:
+		_fl_jolt = 1.0
+	if randf() < delta * 0.4:
+		_fl_jolt = maxf(_fl_jolt, randf_range(0.35, 0.8))
+	_fl_jolt = maxf(0.0, _fl_jolt - delta * 5.0)
+	var jolt_mult: float = 1.0 - _fl_jolt * randf_range(0.15, 0.5)
+	flashlight.light_energy = _fl_base_energy * warm_mult * idle_mult * jolt_mult
+
+
+func _setup_ammo_hud() -> void:
+	_ammo_root = CanvasLayer.new()
+	_ammo_root.name = "AmmoHUD"
+	_ammo_root.layer = 5
+	add_child(_ammo_root)
+
+	_ammo_ctrl = Control.new()
+	_ammo_ctrl.name = "AmmoControl"
+	_ammo_ctrl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ammo_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_ctrl.modulate.a = 0.0
+	_ammo_root.add_child(_ammo_ctrl)
+
+	var row := HBoxContainer.new()
+	row.name = "AmmoRow"
+	row.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	row.offset_left = -160.0
+	row.offset_right = -32.0
+	row.offset_top = -52.0
+	row.offset_bottom = -26.0
+	row.alignment = BoxContainer.ALIGNMENT_END
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 2)
+	_ammo_ctrl.add_child(row)
+
+	_ammo_number = Label.new()
+	_ammo_number.name = "AmmoNumber"
+	_ammo_number.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_number.add_theme_font_size_override("font_size", 28)
+	_ammo_number.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.92))
+	row.add_child(_ammo_number)
+
+	_ammo_max = Label.new()
+	_ammo_max.name = "AmmoMax"
+	_ammo_max.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_max.size_flags_vertical = Control.SIZE_SHRINK_END
+	_ammo_max.add_theme_font_size_override("font_size", 15)
+	_ammo_max.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 0.42))
+	row.add_child(_ammo_max)
+
+
+func _update_ammo_hud(delta: float) -> void:
+	if _ammo_root == null or _ammo_ctrl == null:
+		return
+	# Solo visible cuando el jugador está activo (partida iniciada, sin pausa)
+	var active: bool = is_physics_processing() and not get_tree().paused
+	_ammo_ctrl.modulate.a = move_toward(_ammo_ctrl.modulate.a, 1.0 if active else 0.0, delta * 2.5)
+	if not active:
+		return
+
+	if _ammo_prev_count != ammo_in_mag:
+		if _ammo_prev_count >= 0:
+			_punch_ammo_number()
+		_ammo_prev_count = ammo_in_mag
+	_ammo_number.text = str(ammo_in_mag)
+	_ammo_max.text = "/%d" % mag_size
+
+	# Sin colores llamativos: el número se atenúa al recargar y se apaga en rojo sin munición
+	var col: Color = Color(1.0, 1.0, 1.0, 0.92)
+	if reloading:
+		col = Color(1.0, 1.0, 1.0, 0.4)
+	elif ammo_in_mag <= 0:
+		col = Color(0.85, 0.35, 0.33, 0.95)
+	_ammo_number.add_theme_color_override("font_color", col)
+
+
+func _punch_ammo_number() -> void:
+	if _ammo_number == null:
+		return
+	_ammo_number.pivot_offset = _ammo_number.size * Vector2(1.0, 0.5)
+	if _ammo_punch_tween != null and _ammo_punch_tween.is_valid():
+		_ammo_punch_tween.kill()
+	_ammo_number.scale = Vector2(1.08, 1.08)
+	_ammo_punch_tween = create_tween()
+	_ammo_punch_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_ammo_punch_tween.tween_property(_ammo_number, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 
 func _setup_viewmodel() -> void:
@@ -829,7 +929,7 @@ func _setup_viewmodel() -> void:
 		_vm_base_pos = viewmodel_root.position
 		_vm_base_rot = viewmodel_root.rotation
 		_vm_base_scale = viewmodel_root.scale
-		viewmodel_root.visible = not third_person_view
+		viewmodel_root.visible = true
 
 	_play_viewmodel_anim(idle_anim_name, 1.0)
 
@@ -898,7 +998,6 @@ func _setup_inputs() -> void:
 		"crouch": [KEY_C, KEY_CTRL],
 		"lean_left": [KEY_Q], "lean_right": [KEY_E],
 		"flashlight": [KEY_F],
-		"third_person_view": [KEY_V],
 		"reload": [KEY_R],
 	}
 	for action in bindings:
@@ -966,7 +1065,6 @@ func _setup_inputs() -> void:
 			"sprint": [JOY_BUTTON_LEFT_STICK],
 			"lean_left": [JOY_BUTTON_LEFT_SHOULDER],
 			"lean_right": [JOY_BUTTON_RIGHT_SHOULDER],
-			"third_person_view": [JOY_BUTTON_BACK],
 		}
 		for action in joy_buttons:
 			for btn in joy_buttons[action]:
@@ -980,7 +1078,7 @@ func _setup_inputs() -> void:
 
 
 func _can_reload() -> bool:
-	if not reload_enabled or get_tree().paused or third_person_view or sliding:
+	if not reload_enabled or get_tree().paused or sliding:
 		return false
 	if reloading or ammo_in_mag >= mag_size:
 		return false
@@ -1011,7 +1109,7 @@ func _finish_reload() -> void:
 
 
 func _can_shoot() -> bool:
-	if not fire_enabled or get_tree().paused or third_person_view or reloading:
+	if not fire_enabled or get_tree().paused or reloading:
 		return false
 	var using_joy := gamepad_enabled and not Input.get_connected_joypads().is_empty()
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not using_joy:
@@ -1103,16 +1201,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if get_tree().paused:
 		return
 
-	if event.is_action_pressed("third_person_view"):
-		third_person_view = not third_person_view
-		if third_person_view:
-			reloading = false
-			_reload_timer = 0.0
-		get_viewport().set_input_as_handled()
-		return
-
 	if event.is_action_pressed("flashlight"):
 		flashlight_on = not flashlight_on
+		if flashlight_on:
+			_fl_warmup = 0.0
 		if flashlight != null:
 			flashlight.visible = flashlight_on
 		_play_flashlight_sound(flashlight_on)
@@ -1177,32 +1269,6 @@ func _compute_safe_lean_scale(raw_lean: float) -> float:
 		allowed_ratio = 0.0
 
 	return side_sign * minf(absf(signed_lean), allowed_ratio)
-
-
-func _compute_safe_third_person_offset() -> Vector3:
-	var local_desired := Vector3(
-		third_person_side_offset,
-		third_person_height,
-		third_person_distance
-	)
-	var world_origin: Vector3 = head.global_position
-	var world_desired: Vector3 = head.to_global(local_desired)
-	var delta_world: Vector3 = world_desired - world_origin
-	var dist: float = delta_world.length()
-	if dist <= 0.001:
-		return Vector3.ZERO
-
-	var space := get_world_3d().direct_space_state
-	var query := PhysicsRayQueryParameters3D.create(world_origin, world_desired, collision_mask, [get_rid()])
-	var hit: Dictionary = space.intersect_ray(query)
-
-	if hit.is_empty():
-		return local_desired
-
-	var hit_pos: Vector3 = hit["position"] as Vector3
-	var safe_dist: float = maxf(world_origin.distance_to(hit_pos) - 0.15, 0.2)
-	var ratio: float = clampf(safe_dist / dist, 0.0, 1.0)
-	return local_desired * ratio
 
 
 func _finish_slide(return_to_stand: bool = false) -> void:
@@ -1349,7 +1415,6 @@ func _physics_process(delta: float) -> void:
 	var using_joy_now := gamepad_enabled and not Input.get_connected_joypads().is_empty()
 	aiming = (
 		aim_enabled
-		and not third_person_view
 		and not sliding
 		and not reloading
 		and (Input.is_action_pressed("aim") or joy_aim)
@@ -1484,9 +1549,7 @@ func _update_viewmodel(delta: float, moving: bool, speed_h: float, mult: float) 
 	if viewmodel_root == null:
 		return
 
-	viewmodel_root.visible = not third_person_view
-	if third_person_view:
-		return
+	viewmodel_root.visible = true
 
 	var aim_target: float = 1.0 if aiming else 0.0
 	_aim_blend = lerpf(_aim_blend, aim_target, 1.0 - exp(-aim_speed * delta))
@@ -1587,7 +1650,6 @@ func _process(delta: float) -> void:
 	head.position.y = lerp(head.position.y, target_eye, k)
 
 	_slide_blend = lerpf(_slide_blend, 1.0 if sliding else 0.0, 1.0 - exp(-14.0 * delta))
-	_tp_blend = lerpf(_tp_blend, 1.0 if third_person_view else 0.0, 1.0 - exp(-third_person_cam_speed * delta))
 
 	var spring_accel := -spring_stiffness * land_offset - spring_damping * land_vel
 	land_vel += spring_accel * delta
@@ -1685,11 +1747,7 @@ func _process(delta: float) -> void:
 	_lean_side_offset = _lean_side_offset.lerp(target_lean_pos, 1.0 - exp(-14.0 * delta))
 
 	var first_person_pos: Vector3 = cam_base_pos + step_bob + idle_breath + _lean_side_offset + Vector3(0.0, land_offset, 0.0) + _cam_shake_pos
-	var target_tp_offset: Vector3 = _compute_safe_third_person_offset() if third_person_view else Vector3.ZERO
-	_tp_cam_offset = _tp_cam_offset.lerp(target_tp_offset, 1.0 - exp(-third_person_cam_speed * delta))
-	var third_person_pos: Vector3 = first_person_pos + _tp_cam_offset
-
-	camera.position = first_person_pos.lerp(third_person_pos, _tp_blend)
+	camera.position = first_person_pos
 
 	var air_pitch := 0.0
 	if not is_on_floor():
@@ -1715,9 +1773,9 @@ func _process(delta: float) -> void:
 		+ cos(bob_time) * bob_roll * mult * move_factor + idle_roll + peek_roll + slide_extra_roll + _cam_shake_rot.z
 	var fp_rot_z: float = lerp(camera.rotation.z, fp_target_roll, 1.0 - exp(-8.0 * delta))
 
-	camera.rotation.y = lerp_angle(fp_rot_y, 0.0, _tp_blend)
-	camera.rotation.x = lerp_angle(fp_rot_x, extra_pitch * 0.35, _tp_blend)
-	camera.rotation.z = lerp_angle(fp_rot_z, -_effective_lean * lean_angle * 0.5, _tp_blend)
+	camera.rotation.y = fp_rot_y
+	camera.rotation.x = fp_rot_x
+	camera.rotation.z = fp_rot_z
 
 	var fatigue_fov_pulse: float = -1.6 * fatigue_level * breath_pulse
 	var hip_fov := base_fov + (sprint_fov_boost if sprinting else 0.0) + fatigue_fov_pulse
@@ -1743,6 +1801,7 @@ func _process(delta: float) -> void:
 
 	if flashlight != null:
 		flashlight.visible = flashlight_on
+		_update_flashlight_realism(delta)
 		if flashlight_on:
 			var target_pos_offset: Vector3 = (
 				step_bob * flashlight_bob_mult
@@ -1764,6 +1823,7 @@ func _process(delta: float) -> void:
 			flashlight.rotation.y = _flashlight_rot_offset.y
 			flashlight.rotation.z = camera.rotation.z * 0.75 + _lean_bump * flashlight_bump_roll * 10.0
 
+	_update_ammo_hud(delta)
 	if not get_tree().paused and ambient_loop and ambient_autoplay and ambient_sound != null and ambient_audio_player != null:
 		ambient_audio_player.volume_db = ambient_volume_db
 		if not ambient_audio_player.playing:
