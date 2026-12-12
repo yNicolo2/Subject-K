@@ -233,7 +233,7 @@ FILAS DE OPCIONES (`_make_row(key, texto, control)`): PanelContainer con su
 propio StyleBoxFlat. Reposo: ROW_DARK. Hover o foco: ROW_RED con borde
 CRIMSON_ACCENT y margen izquierdo de 10 a 14 px. Se interpola en
 `_tween_row()` -> `_apply_row_t(t, key)`. Entrada 0.3 s QUART, salida 0.38 s QUART.
-Toggles con FOCUS_NONE. Solo FPS Cap toma foco (para escribir).
+Toggles y filas con FOCUS_NONE. FPS Cap ya no es fila: es label + slider (ver FPS CAP abajo).
 
 INTERRUPTOR (`class ToggleSwitch`, clase interna): Control que dibuja en
 `_draw()` una pista y un botón redondeados con StyleBoxFlat. Estado
@@ -241,6 +241,12 @@ INTERRUPTOR (`class ToggleSwitch`, clase interna): Control que dibuja en
 Apagado: pista oscura. Encendido: pista roja, botón blanco.
 
 SLIDERS (`_style_horror_slider`): riel blanco al 20%, relleno CRIMSON_ACCENT.
+
+FPS CAP (12/12/2026): label arriba y slider debajo, igual que Sensitivity. Orden
+en SETTINGS: Crouch Toggle, Show FPS, V-Sync, FPS Cap, Sensitivity, Volume,
+GRAPHICS, BACK. Rango del slider: 25 a 800 FPS en pasos de 1. El extremo derecho
+(valor 801) es Unlimited y guarda cap 0. Al mover el FPS Cap con V-Sync activado,
+V-Sync se apaga solo. Se guarda como `fps_cap` en la sección video de settings.cfg.
 
 PRESETS: PATATA, LOW, MEDIUM, HIGH, ULTRA. Cada uno con una línea
 descriptiva en INK_DIM debajo (`_make_preset_desc`).
@@ -289,11 +295,11 @@ MAPA DE FUNCIONES:
   crea filas, sliders, graficos, confirmación y ShotFlash.
 - `_connect_signals()`: señal `pressed` con `_reconnect_button_pressed()`,
   hover de botones y filas, FPS Cap y sliders.
-- `_activate_row(key)`: alterna `crouch`, `fps` o `vsync` y guarda. `fpscap`
-  enfoca el LineEdit.
-- FPS Cap: `_on_fps_cap_text_changed`, `_on_fps_cap_submitted`,
-  `_on_fps_cap_focus_exited`, `_commit_fps_cap_from_input`. Filtra dígitos,
-  acota a 0..2000 (0 = sin límite), aplica `Engine.max_fps`, guarda.
+- `_activate_row(key)`: alterna `crouch`, `fps` o `vsync` y guarda.
+- FPS Cap (slider, 12/12/2026): `_on_fps_cap_slider_changed` convierte el valor
+  del slider (25..801) en el cap: 801 = sin límite (0). Aplica `Engine.max_fps`,
+  apaga V-Sync si está activo (solo al mover, no al sincronizar) y guarda.
+  `_update_fps_cap_label` escribe "FPS Cap: N" o "FPS Cap: Unlimited".
 - `_apply_vsync`, `_apply_graphics_preset`, `_save_settings`,
   `_load_and_apply_settings`, `_sync_ui_from_targets`: ajustes en
   `user://settings.cfg` (crouch_toggle, mouse_sensitivity, show_fps,
@@ -349,6 +355,8 @@ HECHO (resumen):
     grano, pie de marca).
 [x] Changelog con scroll. Chapters con hover, PLAY con transición y SKIP en el
     blackout.
+[x] FPS Cap como slider (25–800 + Unlimited) arriba de Sensitivity, con V-Sync
+    automático off al moverlo (12/12/2026).
 CANCELADO:
 [-] Personaje low poly y su animación (06/12/2026).
 [-] Pipeline TrenchBroom + FuncGodot (09/12/2026).
@@ -417,6 +425,9 @@ PENDIENTE:
   * Botones con `flat = false` dibujaban caja. Solución: flat = true y foco vacío.
   * El hover quedaba pegado al cambiar de panel. Solución: `_reset_hover_visuals()`.
   * Decisión: opciones en reposo oscuro, hover rojo. EXIT conserva texto rojo.
+  * FPS Cap: el LineEdit se cambió por slider (12/12/2026) para que el control
+    sea igual que Sensitivity. Extremo derecho = Unlimited. No volver al campo
+    de texto sin pedirlo.
   * Decisión: el diagnóstico `_input` se mantiene hasta confirmar el
     comportamiento final.
 =====================================================================
