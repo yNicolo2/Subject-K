@@ -1,442 +1,462 @@
 =====================================================================
-CONTEXTO DEL PROYECTO: SUBJECT K / BodyCam (prototipo)
-Motor: Godot 4.7.2 stable | Renderer: Forward+ | Idioma: Español (chat) / UI en Inglés
-Última actualización: 12/12/2026 (filtro PS2 de cámara)
+PROJECT CONTEXT: SUBJECT K / BodyCam (prototype)
+Engine: Godot 4.7.2 stable | Renderer: Forward+ | Language: Spanish (chat) / UI in English
+Last updated: 12/12/2026 (PS2 camera filter sharpness, muzzle smoke, recoil, firing effects)
 =====================================================================
 
-## 0. PROTOCOLO PARA IA QUE EDITA ESTE PROYECTO (LEER PRIMERO)
+## 0. PROTOCOL FOR AI EDITING THIS PROJECT (READ FIRST)
 
-1. Este archivo es un MAPA. Describe qué existe, dónde vive, cómo se conecta
-   y qué decisiones se tomaron. No contiene el código. Nunca inventes líneas,
-   nombres ni valores que no hayas visto en el script real.
-2. Para editar un script, pide al usuario SOLO la función o el rango que
-   vas a tocar, o pídele que te pase el resultado de:
+1. This file is a MAP. It describes what exists, where it lives, how it connects,
+   and what decisions were made. It does not contain the code. Never invent lines,
+   names, or values you have not seen in the real script.
+2. To edit a script, ask the user ONLY for the function or range you are going to
+   touch, or ask them to send the result of:
        grep -n "^func \|^@export\|^signal" <script>.gd
-   No pidas el archivo completo salvo que sea necesario.
-3. Antes de proponer un cambio de animación o de UI, revisa la sección 7:
-   hay enfoques ya descartados que no conviene repetir.
-   Si necesitas saber algo más a fondo (lógica exacta, valores, cómo
-   interactúan dos scripts), pide el código sin miedo. Este resumen no
-   sustituye al código: es mejor pedirlo que adivinarlo o inventarlo.
-4. Al cerrar una tarea, actualiza SOLO las líneas afectadas de este archivo
-   (con la fecha). No reescribas secciones que no cambiaron.
-5. Si una cifra de este archivo contradice el código que ves, el código
-   manda. Corrige el archivo y avisa al usuario.
-6. Si el cambio afecta a varios scripts, lista primero qué archivos se tocan
-   y qué contratos (señales, nombres de nodos, funciones llamadas desde
-   fuera) se mantienen, y luego edita.
+   Do not ask for the full file unless it is necessary.
+3. Before proposing an animation or UI change, review section 7: there are
+   approaches already discarded that should not be repeated.
+   If you need to know more in depth (exact logic, values, how two scripts
+   interact), ask for the code without hesitation. This summary does not replace
+   the code: it is better to ask than to guess or invent.
+4. When finishing a task, update ONLY the affected lines of this file (with the
+   date). Do not rewrite sections that did not change.
+5. If a figure in this file contradicts the code you see, the code wins. Correct
+   the file and tell the user.
+6. If a change affects several scripts, first list which files are touched and
+   which contracts (signals, node names, functions called from outside) are kept,
+   and then edit.
 
 ---------------------------------------------------------------------
-1. OBJETIVO
+1. OBJECTIVE
 ---------------------------------------------------------------------
-Prototipo narrativo de terror/suspenso en primera persona "SUBJECT K"
-(MFL STUDIOS), ambientado en Whitby, UK. Estética de bodycam policial.
-Escala 1 unidad = 1 metro. Estado actual: menú principal, pausa, opciones,
-gameplay básico (caminar, correr con estamina, agacharse, deslizar, lean Q/E,
-linterna realista, disparo con recoil, recarga, HUD de munición, gamepad),
-viewmodel 3D, post-proceso fisheye.
+A first-person narrative horror/suspense prototype "SUBJECT K" (MFL STUDIOS),
+set in Whitby, UK. Police bodycam aesthetic. Scale 1 unit = 1 meter.
+Current state: main menu, pause, options, basic gameplay (walking, sprinting with
+stamina, crouching, sliding, Q/E lean, realistic flashlight, shooting with recoil,
+reloading, ammo HUD, gamepad), 3D viewmodel, fisheye post-process.
 
 ---------------------------------------------------------------------
-2. ÁRBOL DE ESCENA (res://main.tscn)
+2. SCENE TREE (res://main.tscn)
 ---------------------------------------------------------------------
 Main (Node3D)
-├── DirectionalLight3D          Rot X -50°, sombras on
+├── DirectionalLight3D          Rot X -50°, shadows on
 ├── WorldEnvironment            Sky, ambient = background, SSAO on
-├── Baseplate (StaticBody3D)    Suelo de respaldo, grid_floor.gdshader
-├── MapaBlender (.glb)          Escenario de Blender; colisiones por sufijo
-├── Mapa1 (Node3D)              Geometría auxiliar con CSGBox3D (dev_red_grid)
+├── Baseplate (StaticBody3D)    Backup floor, grid_floor.gdshader
+├── MapaBlender (.glb)          Blender stage; collisions by suffix
+├── Mapa1 (Node3D)              Auxiliary geometry with CSGBox3D (dev_red_grid)
 ├── OccluderInstance3D
 ├── Player (CharacterBody3D)    player.gd. Capsule r 0.35, h 1.8
 │   ├── CollisionShape3D
-│   └── Head (Node3D)           Y = 1.6. NOMBRE OBLIGATORIO
-│       ├── Camera3D            FOV base 88, near 0.05
-│       │   └── Sketchfab_Scene Viewmodel con AnimationPlayer
+│   └── Head (Node3D)           Y = 1.6. EXACT NAME REQUIRED
+│       ├── Camera3D            Base FOV 88, near 0.05
+│       │   └── Sketchfab_Scene Viewmodel with AnimationPlayer
 │       └── Flashlight (SpotLight3D)
 └── CanvasLayer (HUD)
     ├── BodycamEffect (ColorRect)        bodycam_fisheye.gdshader, mouse Ignore
     ├── ExhaustionVignette (ColorRect)   exhaustion_vignette.gdshader
     ├── PlayScreen (Control)             play_screen.gd, Process Always
-    │   ├── StaticBackground, LeftGradient (creados por script)
+    │   ├── StaticBackground, LeftGradient (created by script)
     │   ├── MenuStack (VBox): DossierHeaderGroup + MenuButtonsBox
     │   │     PLAY / SETTINGS / QUIT
     │   ├── ChapterSelectOverlay, ChapterDetailOverlay
     │   ├── ChangelogsOverlay, QuitConfirmOverlay
     │   ├── QuitDramaticFlash (ColorRect)
-    │   ├── BlackoutScreen (transición de Chapter 1; SkipLoadButton creado por script)
-    │   └── SplashLayer (creado por script en _begin_splash; no está en main.tscn)
+    │   ├── BlackoutScreen (Chapter 1 transition; SkipLoadButton created by script)
+    │   └── SplashLayer (created by script in _begin_splash; not in main.tscn)
     ├── Crosshair (Control)              crosshair.gd
     ├── SprintBar (ProgressBar)          sprint_bar.gd
-    ├── FpsLabel (Label)                 arriba a la derecha
+    ├── FpsLabel (Label)                 top right
     └── PauseMenu (Control)              pause_menu.gd, Process Always
-        ├── Dimmer (ColorRect)           pause_blur.gdshader, tinte 0.14
-        ├── MainPanel (Control)          disposición MANUAL (sin contenedor)
-        ├── SettingsPanel                ScrollContainer > VBox con filas
-        ├── GraphicsPanel                presets + descripción bajo cada uno
+        ├── Dimmer (ColorRect)           pause_blur.gdshader, tint 0.14
+        ├── MainPanel (Control)          MANUAL layout (no container)
+        ├── SettingsPanel                ScrollContainer > VBox with rows
+        ├── GraphicsPanel                presets + description under each one
         ├── ConfirmActionOverlay         "ARE YOU SURE?" YES / NO
-        └── ShotFlash (ColorRect)        destello blanco -> negro
-   Nota: PauseMenu reconstruye su contenido en código
-   (`_rebuild_pause_menu_content()`) y borra nodos sobrantes de la escena.
+        └── ShotFlash (ColorRect)        white -> black flash
+   Note: PauseMenu rebuilds its content in code
+   (`_rebuild_pause_menu_content()`) and deletes leftover nodes from the scene.
 
 ---------------------------------------------------------------------
-3. FLUJO DE MAPAS (BLENDER -> GLB -> GODOT)
+3. MAP WORKFLOW (BLENDER -> GLB -> GODOT)
 ---------------------------------------------------------------------
-- Blender es la herramienta de mapas (reemplazó TrenchBroom + FuncGodot el 09/12/2026).
-- Antes de exportar: seleccionar en Object Mode y `Ctrl+A -> Scale`.
-  Escala final (1,1,1).
-- Paredes: extruir caras conectadas con `E` bloqueado en eje. Alinear con
-  `S + eje + 0`. Para escalar desde un extremo, usar 3D Cursor como pivote.
-- Colisiones automáticas por sufijo en el nombre del objeto:
-  `-col` (malla exacta), `-convcol` (convexa, props), `-colonly` (solo colisión).
-- Duplicar con `Shift+D` (independiente), no con `Alt+D`.
-- Organizar con Collections (`M`).
-- Exportar: File > Export > glTF 2.0 (.glb) a `res://models/` o `res://maps/`.
-- Materiales: StandardMaterial3D PBR (Albedo, Roughness, Normal Map).
-- Nunca cambiar `Scale` de un CollisionShape3D en Godot: editar el Shape o Blender.
-- Referencia de escala: puerta 2.10–2.40 m, muro 3–4 m, persona 1.80 m.
+- Blender is the map tool (it replaced TrenchBroom + FuncGodot on 09/12/2026).
+- Before exporting: select in Object Mode and do `Ctrl+A -> Scale`.
+  Final scale (1,1,1).
+- Walls: extrude connected faces with `E` locked to an axis. Align with
+  `S + axis + 0`. To scale from one end, use the 3D Cursor as the pivot.
+- Automatic collisions by suffix in the object name:
+  `-col` (exact mesh), `-convcol` (convex, props), `-colonly` (collision only).
+- Duplicate with `Shift+D` (independent), not with `Alt+D`.
+- Organize with Collections (`M`).
+- Export: File > Export > glTF 2.0 (.glb) to `res://models/` or `res://maps/`.
+- Materials: StandardMaterial3D PBR (Albedo, Roughness, Normal Map).
+- Never change the `Scale` of a CollisionShape3D in Godot: edit the Shape or Blender.
+- Scale reference: door 2.10–2.40 m, wall 3–4 m, person 1.80 m.
 
 ---------------------------------------------------------------------
-4. SCRIPTS Y SHADERS (resumen; detalle en el código)
+4. SCRIPTS AND SHADERS (summary; detail is in the code)
 ---------------------------------------------------------------------
-A) play_screen.gd (PlayScreen). Menú principal.
-   - Controla bloqueo de Player y PauseMenu hasta empezar partida.
-   - Fondo animado: `StaticBackground` con pivote en el centro, escala base 1.12
-     (respiración 1.108–1.132). Deriva orgánica con suma de senos de frecuencias
-     distintas, parallax suave hacia el mouse (±1.2% X, ±1.0% Y) y brillo que
-     respira (0.89–0.97). Anclajes (0,0,0,0) para que no queden bordes vacíos.
-     Se calcula en `_process()`; la textura no se reasigna cada frame.
-   - Audio: mantiene `res://sounds/ambiente.wav` sonando (`base_ambience_path`).
-     Silencia el resto de reproductores del mundo mientras está en el menú.
-   - Capítulos (`chapter_N_title / _location / _briefing` exportados). Chapter 1
-     tiene PLAY; 2 y 3 muestran IN DEVELOPMENT.
-   - PLAY en Chapter 1: el botón PLAY del panel de capítulo hace rebote y el
-     panel se encoge y desvanece (0.30 s) antes del blackout. BlackoutScreen con
-     carga de 6–12 s aleatorios; el briefing se escribe letra a letra. El botón
-     SKIP (centrado bajo la barra) aparece a los 1.5 s y `_skip_loading()` corta
-     la carga. Luego `_enter_gameplay()` activa Player, desbloquea pausa y
-     captura el mouse.
-   - SPLASH (`_begin_splash()`, llamado al final de `_ready()`): capa negra
-     `SplashLayer` encima de todo. Logo MFL (export `mfl_logo`, Inspector) de
-     820×470, revelado de izquierda a derecha con máscara en shader y un barrido
-     de luz (sheen). Si no hay logo, muestra "MFL STUDIOS" como texto. Pie
-     "© MFL STUDIOS" tenue. Carga de ~4.4 s con texto de estado en inglés
-     (Initializing, Loading files, Calibrating audio, Preparing scene, Ready) y
-     porcentaje de ancho fijo. Logo y carga siguen visibles durante toda la
-     carga; al terminar hay fundido a negro y `_finish_splash()` ejecuta
-     `_play_menu_entrance_animation()` y `_start_menu_ambience()`. El menú no
-     arranca hasta que termina el splash. Grano de película y líneas de escaneo
-     casi invisibles. Export `splash_ps2_filter` (false por defecto): nearest en
-     el logo y líneas de escaneo.
-   - CHANGELOG (`_build_changelog_ui`): el texto va dentro de un ScrollContainer
-     con altura 56% del viewport (200–520 px). Rueda del ratón activa. Barra
-     roja fina. Al abrir, el scroll vuelve arriba.
-   - Hover de botones del menú y de capítulos (`_on_button_hover`): solo escala
-     1.035 con pivote izquierdo. Sin barra roja (descartada).
-   - QUIT -> "Are you sure?" -> YES: reproduce `gunshot_sfx`, sacude, destello
-     y cierra.
-   - Expone `open_external_settings()` y `return_to_main_menu()` (si existe).
-     PauseMenu lo llama al hacer MAIN MENU.
+A) play_screen.gd (PlayScreen). Main menu.
+   - Controls the lock of Player and PauseMenu until the game starts.
+   - Animated background: `StaticBackground` with pivot at the center, base scale 1.12
+     (breathing 1.108–1.132). Organic drift using a sum of sines with different
+     frequencies, soft parallax toward the mouse (±1.2% X, ±1.0% Y), and brightness
+     that breathes (0.89–0.97). Anchors (0,0,0,0) so no empty edges appear.
+     Computed in `_process()`; the texture is not reassigned each frame.
+   - Audio: keeps `res://sounds/ambiente.wav` playing (`base_ambience_path`).
+     Mutes the other world players while in the menu.
+   - Chapters (`chapter_N_title / _location / _briefing` exported). Chapter 1
+     has PLAY; 2 and 3 show IN DEVELOPMENT.
+   - PLAY on Chapter 1: the PLAY button of the chapter panel bounces and the panel
+     shrinks and fades (0.30 s) before the blackout. BlackoutScreen with a random
+     loading time of 6–12 s; the briefing is typed letter by letter. The SKIP button
+     (centered under the bar) appears at 1.5 s and `_skip_loading()` cuts the loading.
+     Then `_enter_gameplay()` activates Player, unlocks pause, and captures the mouse.
+   - SPLASH (`_begin_splash()`, called at the end of `_ready()`): black layer
+     `SplashLayer` on top of everything. MFL logo (export `mfl_logo`, Inspector)
+     820×470, revealed left to right with a shader mask and a light sweep (sheen).
+     If there is no logo, it shows "MFL STUDIOS" as text. Faint footer
+     "© MFL STUDIOS". Loading of ~4.4 s with English status text (Initializing,
+     Loading files, Calibrating audio, Preparing scene, Ready) and a fixed-width
+     percentage. Logo and loading stay visible for the whole load; at the end there
+     is a fade to black and `_finish_splash()` runs `_play_menu_entrance_animation()`
+     and `_start_menu_ambience()`. The menu does not start until the splash ends.
+     Film grain and scan lines almost invisible. Export `splash_ps2_filter` (false
+     by default): nearest on the logo and scan lines.
+   - CHANGELOG (`_build_changelog_ui`): the text is inside a ScrollContainer with
+     height 56% of the viewport (200–520 px). Mouse wheel active. Thin red bar.
+     On opening, the scroll returns to the top.
+   - Hover on menu and chapter buttons (`_on_button_hover`): only scale 1.035 with
+     left pivot. No red bar (discarded).
+   - QUIT -> "Are you sure?" -> YES: plays `gunshot_sfx`, shakes, flashes, and closes.
+   - Exposes `open_external_settings()` and `return_to_main_menu()` (if it exists).
+     PauseMenu calls it when pressing MAIN MENU.
 
-B) player.gd (Player). Controlador FPS/TPS. Es el script más grande; busca
-   las funciones con grep antes de tocarlo.
-   - Movimiento: caminar 2.6, correr 4.8, agachado 1.6. Aceleración
-     exponencial (suelo 7.5, aire 2.0). Salto 2.8, coyote 0.1 s, buffer 0.1 s.
-   - Estamina: sprint dura 5.0 s. Al agotarse bloquea hasta 25%, con retardo
-     de recuperación 0.85 s.
-   - Agachado: toggle o mantener (`crouch_toggle`). Comprueba techo con raycast.
-   - Deslizamiento: esprintar + crouch por encima de 3.0 m/s. Velocidad de
-     caminar, fricción 2.6, dura 0.65 s.
-   - Lean Q/E: resorte amortiguado, raycast lateral y rebote si choca con pared.
-   - Disparo: cooldown 0.16 s. Recoil con snap de cámara y viewmodel,
-     subida acumulada (climb) y recuperación elástica. Camera shake, FOV punch,
-     blur impulsivo, `MuzzleFlashLight` (OmniLight3D creada si no existe).
-     Impacto: raycast, trazador, chispa y marca (QuadMesh) que se desvanece en
-     6.0 s con tope de 48.
-   - Recarga: 15 de cargador, duración sincronizada con la animación.
-   - Viewmodel: animaciones idle/walk/fire/reload por nombre. Anti-traspaso
-     con raycasts (`viewmodel_wall_check_dist` 0.85).
-   - Aim (clic derecho / LT): FOV 72.
-   - Gamepad: stick derecho con zona muerta 0.16, vibración en disparo.
-     En Godot 4, los gatillos son ejes (`JOY_AXIS_TRIGGER_*`), no JoyButton.
-   - Audio: ambiente en bucle con `ambient_loop_length` = 510.0 s (8.50 min).
-     Players de ambiente y linterna con `PROCESS_MODE_PAUSABLE`.
-   - Linterna: tecla F, lag y rebote; sonidos de encendido y apagado con
-     variación de tono. Realismo (`_update_flashlight_realism`, 12/12/2026):
-     calentamiento de 0.2 s al encender, zumbido eléctrico leve, sacudidas al
-     aterrizar o hacer lean y microcortes ocasionales. La energía base se toma
-     de la luz de la escena en `_ready()` (`_fl_base_energy`).
-   - HUD de munición (`_setup_ammo_hud`, `_update_ammo_hud`, 12/12/2026):
-     CanvasLayer `AmmoHUD` (layer 5) creado por script, abajo a la derecha.
-     Solo muestra el número del cargador (28 px) y "/max" (15 px). Golpe de
-     escala 1.08 al cambiar el número. Recargando se atenúa; sin munición se
-     pone en rojo apagado. Visible solo con `is_physics_processing()` y sin
-     pausa. El juego no tiene munición de reserva.
-   - Filtro PS2 de cámara (`_setup_ps2_filter`, 12/12/2026): ColorRect con
-     `shader_completo_ps2_filter.gdshader` dentro de un CanvasLayer en capa -1
-     (debajo de toda la UI, encima del 3D). Pixelado a 448×336, dithering Bayer
-     4×4 y posterizado (12 niveles). Exports en grupo "PS2 filter": activado,
-     resolución, niveles y dithering. Se crea en `_ready()` tras `_setup_viewmodel()`.
-   - Tercera persona: ELIMINADA el 12/12/2026. Ya no existe la tecla V, el botón
-     Back del gamepad, el offset de cámara ni la comprobación de cámara segura.
-   - Propiedades que leen otros scripts: `velocity`, `crouching`, `sliding`,
+B) player.gd (Player). FPS/TPS controller. It is the largest script; grep for
+   the functions before touching it.
+   - Movement: walk 2.6, run 4.8, crouched 1.6. Exponential acceleration
+     (ground 7.5, air 2.0). Jump 2.8, coyote 0.1 s, buffer 0.1 s.
+   - Stamina: sprint lasts 5.0 s. When depleted it is blocked until 25%, with a
+     0.85 s recovery delay.
+   - Crouch: toggle or hold (`crouch_toggle`). Checks the ceiling with a raycast.
+   - Slide: sprint + crouch above 3.0 m/s. Walk speed, friction 2.6, lasts 0.65 s.
+   - Lean Q/E: damped spring, lateral raycast, and bump if it hits a wall.
+   - Shooting: cooldown 0.16 s. Recoil with camera and viewmodel snap, accumulated
+     climb, and elastic recovery. Camera shake, FOV punch, impulsive blur,
+     `MuzzleFlashLight` (OmniLight3D created if it does not exist).
+     Muzzle smoke: 3 soft puffs at the muzzle each shot (`_spawn_muzzle_smoke()`):
+     unshaded camera-facing sprites that grow, drift forward and up, and fade over
+     ~1.1 s, so the muzzle light cannot wash them out.
+     Impact: raycast, tracer, spark, and a circular bullet hole (QuadMesh with a
+     radial alpha gradient texture, so it reads as a round hole) that fades over
+     6.0 s with a cap of 48. Impact smoke uses the same soft puff system
+     (`_spawn_smoke_puff()`) with a small second puff.
+     Recoil values (exports): kick_z 0.135, kick_y 0.038, kick_pitch 0.18,
+     kick_roll 0.075, cam_pitch 0.042, climb_pitch_per_shot 0.025,
+     climb_max_pitch 0.2, climb_max_yaw 0.08. Camera pitch clamp 0.16.
+     Firing resources are prewarmed at startup (`_prewarm_firing_effects()`, called
+     deferred from `_ready()`): smoke texture, smoke quad, material and probe
+     shaders, and a probe light, so the first shot does not hitch on shader compile.
+     Muzzle light (`muzzle_light_energy` 2.2, `muzzle_light_range` 2.6; lowered from
+     6.5 / 4.5 because it blew out the muzzle area to white).
+   - Reload: 15-round magazine, duration synced with the animation.
+   - Viewmodel: idle/walk/fire/reload animations by name. Anti-clipping with raycasts
+     (`viewmodel_wall_check_dist` 0.85).
+   - Aim (right click / LT): FOV 72.
+   - Gamepad: right stick with deadzone 0.16, vibration on shot. In Godot 4, the
+     triggers are axes (`JOY_AXIS_TRIGGER_*`), not JoyButton.
+   - Audio: looping ambience with `ambient_loop_length` = 510.0 s (8.50 min).
+     Ambience and flashlight players use `PROCESS_MODE_PAUSABLE`.
+   - Flashlight: F key, lag and bounce; on/off sounds with pitch variation.
+     Realism (`_update_flashlight_realism`, 12/12/2026): 0.2 s warm-up when turned on,
+     slight electrical hum, jolts when landing or leaning, and occasional micro-cuts.
+     The base energy is taken from the scene light in `_ready()` (`_fl_base_energy`).
+   - Ammo HUD (`_setup_ammo_hud`, `_update_ammo_hud`, 12/12/2026): CanvasLayer
+     `AmmoHUD` (layer 5) created by script, bottom right. It only shows the magazine
+     count (28 px) and "/max" (15 px). Scale punch 1.08 when the number changes.
+     Dims while reloading; turns dull red when empty. Visible only with
+     `is_physics_processing()` and not paused. The game has no reserve ammo.
+   - Camera PS2 filter (`_setup_ps2_filter`, 12/12/2026): ColorRect with
+     `shader_completo_ps2_filter.gdshader` inside a CanvasLayer at layer -1
+     (below all UI, above 3D). Pixelation at 537.6×403.2 (raised 20% from 448×336
+     for sharpness, 12/12/2026), Bayer 4×4 dithering, and posterization (12 levels).
+     Exports in the group "PS2 filter": enabled, resolution, levels, dithering.
+     Created in `_ready()` after `_setup_viewmodel()`.
+   - Third person: REMOVED on 12/12/2026. The V key, the gamepad Back button,
+     the camera offset, and the safe-camera check no longer exist.
+   - Properties read by other scripts: `velocity`, `crouching`, `sliding`,
      `sprinting`, `aiming`, `reloading`, `ammo_in_mag`, `mag_size`,
      `stamina_ratio`, `fatigue_level`, `breath_pulse`.
-   - Inputs se crean en código (`_setup_inputs()`): move_*, sprint, jump,
+   - Inputs are created in code (`_setup_inputs()`): move_*, sprint, jump,
      crouch, lean_left/right, flashlight (F), reload (R), aim, fire.
 
-C) pause_menu.gd (PauseMenu). Ver sección 5 para el detalle.
+C) pause_menu.gd (PauseMenu). See section 5 for detail.
 
-D) sprint_bar.gd. Oculta la barra salvo al correr. Muestra `stamina_ratio`
-   y sincroniza `exhaustion` y `pulse` de ExhaustionVignette.
+D) sprint_bar.gd. Hides the bar except while running. Shows `stamina_ratio`
+   and syncs `exhaustion` and `pulse` of ExhaustionVignette.
 
-E) crosshair.gd. Mira blanca de 4 líneas con contorno oscuro y punto central.
-   Se abre según estado: `jump_spread` 7.0, `crouch_spread` 4.5,
-   `sprint_spread` 2.0, suavizado `spread_speed` 14.0.
+E) crosshair.gd. White 4-line reticle with a dark outline and a center dot.
+   It opens according to state: `jump_spread` 7.0, `crouch_spread` 4.5,
+   `sprint_spread` 2.0, smoothing `spread_speed` 14.0.
 
-F) pause_blur.gdshader. canvas_item con `hint_screen_texture`.
+F) pause_blur.gdshader. canvas_item with `hint_screen_texture`.
    Uniforms: `blur_amount` (0–4.5), `darkness` (0.42).
 
-G) exhaustion_vignette.gdshader. Viñeta oscura periférica por fatiga.
+G) exhaustion_vignette.gdshader. Dark peripheral vignette from fatigue.
    Uniforms: `exhaustion` (0–1), `pulse` (0–1), `vignette_color`.
 
-H) bodycam_fisheye.gdshader. Post-proceso sobre `screen_texture`: distorsión
-   barril, aberración cromática y contorno negro dinámico. Uniform clave:
-   `motion_intensity` (lo envía player.gd).
+H) bodycam_fisheye.gdshader. Post-process over `screen_texture`: barrel distortion,
+   chromatic aberration, and dynamic black outline. Key uniform:
+   `motion_intensity` (sent by player.gd).
 
-I) grid_floor.gdshader. spatial, cuadrícula infinita en world_pos.xz, dos
-   escalas (1.0 y 5.0), `ROUGHNESS` 0.9.
+I) grid_floor.gdshader. spatial, infinite grid in world_pos.xz, two scales (1.0 and 5.0),
+   `ROUGHNESS` 0.9.
 
-J) dev_red_grid.gdshader. spatial, dev grid rojo/rosa con proyección triplanar
-   para CSGBox3D redimensionados.
+J) dev_red_grid.gdshader. spatial, red/pink dev grid with triplanar projection
+   for resized CSGBox3D nodes.
 
 ---------------------------------------------------------------------
-5. PAUSE MENU (pause_menu.gd, v9). Arte, diseño y animación
+5. PAUSE MENU (pause_menu.gd, v9). Art, design, and animation
 ---------------------------------------------------------------------
-Archivo respaldo: pause_menu_v9.gd.txt. Funciones clave: ver grep en sección 0.
+Backup file: pause_menu_v9.gd.txt. Key functions: see the grep in section 0.
 
-PALETA (constantes): CRIMSON_ACTIVE (rojo oscuro hover de botones),
-CRIMSON_ACCENT (rojo vivo de borde y de relleno), INK_WHITE, INK_DIM,
-ROW_DARK (fondo de fila en reposo), ROW_RED (fila en hover/activa),
-ROW_BORDER (blanco 14%).
-AVISO: los comentarios de ROW_RED y ROW_DARK en el código están invertidos
-("reposo: rojo" / "hover: oscuro"). El comportamiento real es: reposo oscuro,
-hover rojo. Corregir los comentarios.
+PALETTE (constants): CRIMSON_ACTIVE (dark red button hover), CRIMSON_ACCENT (bright
+red for border and fill), INK_WHITE, INK_DIM, ROW_DARK (row background at rest),
+ROW_RED (row on hover/active), ROW_BORDER (white 14%).
+WARNING: the comments for ROW_RED and ROW_DARK in the code are inverted
+("rest: red" / "hover: dark"). The real behavior is: rest dark, hover red.
+Fix the comments.
 
-TIPOGRAFÍA: textos en inglés. Fuente de títulos: `title_font` de PlayScreen.
-Fuente de la confirmación: `confirm_font` (@export en PauseMenu, Inspector).
-Si está vacía, usa `title_font`.
+TYPOGRAPHY: texts in English. Title font: `title_font` of PlayScreen.
+Confirmation font: `confirm_font` (@export on PauseMenu, Inspector).
+If empty, it uses `title_font`.
 
-DISPOSICIÓN: columna fija a la izquierda. `_layout_pause_buttons()` coloca
-encabezado, título y botones con posición y tamaño explícitos (alto 38 px,
-separación `button_spacing`). Sin VBoxContainer: con contenedor, los botones
-inferiores (MAIN MENU, EXIT) no recibían clics en su área visible.
+LAYOUT: fixed column on the left. `_layout_pause_buttons()` places the header, title,
+and buttons with explicit position and size (height 38 px, spacing `button_spacing`).
+No VBoxContainer: with a container, the bottom buttons (MAIN MENU, EXIT) did not
+receive clicks in their visible area.
 
-BOTONES (`_style_horror_button`): flat = true, texto plano. Hover: fondo
-rojo CRIMSON_ACTIVE y escala 1.025 con pivote en el borde izquierdo. EXIT usa
-texto rojo en reposo (`is_danger`). Foco = StyleBoxEmpty (sin recuadro).
+BUTTONS (`_style_horror_button`): flat = true, plain text. Hover: CRIMSON_ACTIVE
+red background and scale 1.025 with pivot on the left edge. EXIT uses red text at
+rest (`is_danger`). Focus = StyleBoxEmpty (no frame).
 
-FILAS DE OPCIONES (`_make_row(key, texto, control)`): PanelContainer con su
-propio StyleBoxFlat. Reposo: ROW_DARK. Hover o foco: ROW_RED con borde
-CRIMSON_ACCENT y margen izquierdo de 10 a 14 px. Se interpola en
-`_tween_row()` -> `_apply_row_t(t, key)`. Entrada 0.3 s QUART, salida 0.38 s QUART.
-Toggles y filas con FOCUS_NONE. FPS Cap ya no es fila: es label + slider (ver FPS CAP abajo).
+OPTION ROWS (`_make_row(key, text, control)`): PanelContainer with its own
+StyleBoxFlat. Rest: ROW_DARK. Hover or focus: ROW_RED with CRIMSON_ACCENT border and
+left margin from 10 to 14 px. Interpolated in `_tween_row()` -> `_apply_row_t(t, key)`.
+Enter 0.3 s QUART, exit 0.38 s QUART. Toggles and rows with FOCUS_NONE.
+FPS Cap is no longer a row: it is a label + slider (see FPS CAP below).
 
-INTERRUPTOR (`class ToggleSwitch`, clase interna): Control que dibuja en
-`_draw()` una pista y un botón redondeados con StyleBoxFlat. Estado
-`is_on`. El desplazamiento anima `_t` de 0 a 1 con tween_method, 0.3 s CUBIC.
-Apagado: pista oscura. Encendido: pista roja, botón blanco.
+TOGGLE SWITCH (`class ToggleSwitch`, inner class): Control that draws in `_draw()` a
+rounded track and knob with StyleBoxFlat. State `is_on`. The movement animates `_t`
+from 0 to 1 with tween_method, 0.3 s CUBIC. Off: dark track. On: red track, white knob.
 
-SLIDERS (`_style_horror_slider`): riel blanco al 20%, relleno CRIMSON_ACCENT.
+SLIDERS (`_style_horror_slider`): white rail at 20%, CRIMSON_ACCENT fill.
 
-FPS CAP (12/12/2026): label arriba y slider debajo, igual que Sensitivity. Orden
-en SETTINGS: Crouch Toggle, Show FPS, V-Sync, FPS Cap, Sensitivity, Volume,
-GRAPHICS, BACK. Rango del slider: 25 a 800 FPS en pasos de 1. El extremo derecho
-(valor 801) es Unlimited y guarda cap 0. Al mover el FPS Cap con V-Sync activado,
-V-Sync se apaga solo. Se guarda como `fps_cap` en la sección video de settings.cfg.
+FPS CAP (12/12/2026): label on top and slider below, same as Sensitivity. Order
+in SETTINGS: Crouch Toggle, Show FPS, V-Sync, FPS Cap, Sensitivity, Volume,
+GRAPHICS, BACK. Slider range: 25 to 800 FPS in steps of 1. The far right end
+(value 801) is Unlimited and saves cap 0. Moving FPS Cap with V-Sync enabled turns
+V-Sync off automatically. Saved as `fps_cap` in the video section of settings.cfg.
 
-PRESETS: PATATA, LOW, MEDIUM, HIGH, ULTRA. Cada uno con una línea
-descriptiva en INK_DIM debajo (`_make_preset_desc`).
+PRESETS: PATATA, LOW, MEDIUM, HIGH, ULTRA. Each with a descriptive line in INK_DIM
+below it (`_make_preset_desc`).
 
-CONFIRMACIÓN (`_build_confirm_overlay`, `_open_confirmation`): texto
-"ARE YOU SURE?" grande, sin caja. YES en rojo, NO en gris. Entra con fade
-0.18 s SINE y zoom de 0.94 a 1 con TRANS_BACK en 0.26 s.
+CONFIRMATION (`_build_confirm_overlay`, `_open_confirmation`): large "ARE YOU SURE?"
+text, no box. YES in red, NO in grey. Enters with a 0.18 s SINE fade and a zoom
+from 0.94 to 1 with TRANS_BACK in 0.26 s.
 
-DESTELLO Y SACUDIDA AL SALIR (`_play_shot_flash`, `_quit_game`):
-- ShotFlash aparece a blanco en 0.03 s (EXPO).
-- Después tiñe el color a negro durante la duración (SINE IN).
-- main_panel se sacude 10 veces (±10 px X, ±7 px Y, 0.035 s cada paso).
-- Se reproduce `gunshot_sfx` y se llama `get_tree().quit()` tras
-  `exit_delay_seconds` (0.8) + 0.15 s, con `create_timer(…, true)`.
+FLASH AND SHAKE ON EXIT (`_play_shot_flash`, `_quit_game`):
+- ShotFlash appears white in 0.03 s (EXPO).
+- Then the color turns black over the duration (SINE IN).
+- main_panel shakes 10 times (±10 px X, ±7 px Y, 0.035 s per step).
+- `gunshot_sfx` plays and `get_tree().quit()` is called after
+  `exit_delay_seconds` (0.8) + 0.15 s, with `create_timer(…, true)`.
 
-MAIN MENU (`_main_menu_transition`, `_return_to_main_menu`): ShotFlash pasa
-a negro en 0.35 s (SINE IN), espera 0.4 s y llama a
-`PlayScreen.return_to_main_menu()`. Si no existe, usa `reload_current_scene()`.
-Después restablece el destello.
+MAIN MENU (`_main_menu_transition`, `_return_to_main_menu`): ShotFlash goes to
+black in 0.35 s (SINE IN), waits 0.4 s, and calls `PlayScreen.return_to_main_menu()`.
+If it does not exist, it uses `reload_current_scene()`. Then it resets the flash.
 
-APERTURA Y CIERRE (`_set_menu_open`): al abrir, alpha de 0 a 1 en
-anim_duration (0.4 s CUBIC) y blur de 0 a `max_blur` (1.6). Al cerrar, 0.34 s
-EASE_IN_OUT. Pausa con `get_tree().paused`. El mouse se captura o libera.
+OPENING AND CLOSING (`_set_menu_open`): on open, alpha from 0 to 1 over
+anim_duration (0.4 s CUBIC) and blur from 0 to `max_blur` (1.6). On close, 0.34 s
+EASE_IN_OUT. Pause with `get_tree().paused`. The mouse is captured or released.
 
-CAMBIO DE PANEL (`_animate_panel_transition`): el panel entrante se desliza
-en X hacia su posición base con EXPO en `anim_duration`. Su alpha sube en
-0.8 de esa duración (SINE).
+PANEL CHANGE (`_animate_panel_transition`): the incoming panel slides in X toward
+its base position with EXPO over `anim_duration`. Its alpha rises over 0.8 of that
+duration (SINE).
 
-ENTRADAS ESCALONADAS: `_stagger_in()` (filas de Settings, 0.28 s CUBIC) y
-`_stagger_menu_buttons_in()` (botones, 0.26 s SINE). El retardo entre
-elementos es `stagger_step` (0.045 s).
+STAGGERED ENTRANCES: `_stagger_in()` (Settings rows, 0.28 s CUBIC) and
+`_stagger_menu_buttons_in()` (buttons, 0.26 s SINE). The delay between elements is
+`stagger_step` (0.045 s).
 
-HOVER DE BOTONES (`_animate_hover_state` -> `_apply_smooth_hover_progress`):
-progreso 0..1 con tween_method. Entrada 0.22 s, salida 0.28 s (CUBIC).
-Interpola `scale` con `sin(p·π/2)` y un leve tinte en `modulate`.
-NUNCA animar `position` de hijos de contenedores: el contenedor los
-reubica. Por eso se usa `scale` con pivote fijo.
+BUTTON HOVER (`_animate_hover_state` -> `_apply_smooth_hover_progress`):
+progress 0..1 with tween_method. Enter 0.22 s, exit 0.28 s (CUBIC).
+Interpolates `scale` with `sin(p·π/2)` and a slight tint in `modulate`.
+NEVER animate `position` of children of containers: the container repositions them.
+That is why `scale` with a fixed pivot is used.
 
-RESET DE HOVER: `_reset_hover_visuals()` se llama en `_hide_all_subpanels()`.
-Así no queda ningún botón o fila en hover tras cambiar de panel.
+HOVER RESET: `_reset_hover_visuals()` is called in `_hide_all_subpanels()`.
+So no button or row stays in hover after switching panels.
 
-MAPA DE FUNCIONES:
-- `_ready()`: referencias, `_ensure_ui_structure()`, `_connect_signals()`,
-  `_load_and_apply_settings()`, `_sync_ui_from_targets()`, cierre inicial.
-- `_ensure_ui_structure()`: elimina CheckButton y FpsCapPanel heredados,
-  crea filas, sliders, graficos, confirmación y ShotFlash.
-- `_connect_signals()`: señal `pressed` con `_reconnect_button_pressed()`,
-  hover de botones y filas, FPS Cap y sliders.
-- `_activate_row(key)`: alterna `crouch`, `fps` o `vsync` y guarda.
-- FPS Cap (slider, 12/12/2026): `_on_fps_cap_slider_changed` convierte el valor
-  del slider (25..801) en el cap: 801 = sin límite (0). Aplica `Engine.max_fps`,
-  apaga V-Sync si está activo (solo al mover, no al sincronizar) y guarda.
-  `_update_fps_cap_label` escribe "FPS Cap: N" o "FPS Cap: Unlimited".
+FUNCTION MAP:
+- `_ready()`: references, `_ensure_ui_structure()`, `_connect_signals()`,
+  `_load_and_apply_settings()`, `_sync_ui_from_targets()`, initial close.
+- `_ensure_ui_structure()`: removes inherited CheckButton and FpsCapPanel, creates
+  rows, sliders, graphics, confirmation, and ShotFlash.
+- `_connect_signals()`: `pressed` signal with `_reconnect_button_pressed()`,
+  button and row hover, FPS Cap, and sliders.
+- `_activate_row(key)`: toggles `crouch`, `fps`, or `vsync` and saves.
+- FPS Cap (slider, 12/12/2026): `_on_fps_cap_slider_changed` converts the slider
+  value (25..801) into the cap: 801 = no limit (0). Applies `Engine.max_fps`, turns
+  V-Sync off if active (only when moved, not when synced), and saves.
+  `_update_fps_cap_label` writes "FPS Cap: N" or "FPS Cap: Unlimited".
 - `_apply_vsync`, `_apply_graphics_preset`, `_save_settings`,
-  `_load_and_apply_settings`, `_sync_ui_from_targets`: ajustes en
+  `_load_and_apply_settings`, `_sync_ui_from_targets`: settings in
   `user://settings.cfg` (crouch_toggle, mouse_sensitivity, show_fps,
   master_volume, vsync, fps_cap, graphics_preset).
 - `_on_confirm_yes()`: "main_menu" -> `_main_menu_transition()`;
   "exit" -> `_quit_game()`.
-- `open_external_settings()` / `close_external_settings()` y señal
-  `external_settings_closed`: para abrir desde PlayScreen.
-- `_process()`: actualiza `FpsLabel` ("FPS: %d") si `show_fps` y el menú está cerrado.
-- DIAGNÓSTICO ACTIVO: `_input()` (no consume el evento) con `_collect_hits()`
-  imprime en consola qué controles hay bajo el clic. Quitarlo cuando ya no se use.
+- `open_external_settings()` / `close_external_settings()` and the signal
+  `external_settings_closed`: to open from PlayScreen.
+- `_process()`: updates `FpsLabel` ("FPS: %d") if `show_fps` and the menu is closed.
+- ACTIVE DIAGNOSTIC: `_input()` (does not consume the event) with `_collect_hits()`
+  prints to the console which controls are under the click. Remove it when no longer used.
 
-CONTRATOS: PauseMenu nunca debe bloquear PlayScreen ni Player. Los
-nombres fijos son ResumeButton, SettingsButton, MainMenuButton, QuitButton.
+CONTRACTS: PauseMenu must never block PlayScreen or Player. The fixed names are
+ResumeButton, SettingsButton, MainMenuButton, QuitButton.
 
 ---------------------------------------------------------------------
-6. REGLAS DEL PROYECTO
+6. PROJECT RULES
 ---------------------------------------------------------------------
-- Carpetas: scripts en `res://scripts/`, shaders en `res://shaders/`,
-  modelos y mapas en `res://models/` y `res://maps/`, audio en `res://sounds/`.
-- Tipado estricto: evitar `:=` con valores Variant. Usar tipos explícitos
-  y `minf()`, `maxf()`, `clampf()`.
-- Nodo `Head` con nombre exacto (`$Head/Camera3D`, `$Head/Flashlight`).
-- Control de pantalla: Mouse Filter = Ignore en reposo, Stop en modales.
-  Full Rect en overlays. Process Always en PlayScreen y PauseMenu.
-- Tweens de UI: `Tween.TWEEN_PAUSE_PROCESS`.
-- Audio pausable (ambiente, linterna): `PROCESS_MODE_PAUSABLE`.
-- UI en inglés: PLAY, SETTINGS, QUIT, SELECT CHAPTER, CHAPTER 1..3,
+- Folders: scripts in `res://scripts/`, shaders in `res://shaders/`,
+  models and maps in `res://models/` and `res://maps/`, audio in `res://sounds/`.
+- Strict typing: avoid `:=` with Variant values. Use explicit types and
+  `minf()`, `maxf()`, `clampf()`.
+- `Head` node with the exact name (`$Head/Camera3D`, `$Head/Flashlight`).
+- Screen control: Mouse Filter = Ignore at rest, Stop on modals.
+  Full Rect on overlays. Process Always on PlayScreen and PauseMenu.
+- UI tweens: `Tween.TWEEN_PAUSE_PROCESS`.
+- Pausable audio (ambience, flashlight): `PROCESS_MODE_PAUSABLE`.
+- UI in English: PLAY, SETTINGS, QUIT, SELECT CHAPTER, CHAPTER 1..3,
   IN DEVELOPMENT, RESUME, OPTIONS, MAIN MENU, EXIT, ARE YOU SURE?, YES, NO,
   BACK, Crouch Toggle, Show FPS, V-Sync, FPS Cap, Sensitivity, Volume,
-  GRAPHICS, PATATA/LOW/MEDIUM/HIGH/ULTRA. Los comentarios del código van en español.
-- Botones de texto: `flat = true` más StyleBoxEmpty en foco.
-- Nunca usar `_input()` ni hit-test manual para clics: usar la señal `pressed`.
-- Limpieza pendiente: `res://scripts/main.gdshader` no se usa. Eliminarlo.
-  Quitar también archivos antiguos de TrenchBroom/FuncGodot si ya no sirven.
+  GRAPHICS, PATATA/LOW/MEDIUM/HIGH/ULTRA. Code comments are in Spanish.
+- Text buttons: `flat = true` plus StyleBoxEmpty on focus.
+- Never use `_input()` or manual hit-testing for clicks: use the `pressed` signal.
+- Pending cleanup: `res://scripts/main.gdshader` is not used. Delete it.
+  Also remove old TrenchBroom/FuncGodot files if they are no longer useful.
 
 ---------------------------------------------------------------------
 7. ROADMAP
 ---------------------------------------------------------------------
-HECHO (resumen):
-[x] Escena base, Crosshair en CanvasLayer, fisheye, Q/E, agachado, deslizar.
-[x] Linterna con lag y rebote. Barra de sprint y viñeta por fatiga.
-[x] Persistencia en settings.cfg, FpsLabel, pausa rediseñada (v9).
-[x] Migración de mapas a Blender -> .glb.
-[x] Tercera persona con V (eliminada el 12/12/2026).
-[x] HUD de munición simplificado y linterna realista (12/12/2026).
-[x] Viewmodel 3D, apuntado, recoil, recarga, marcas de bala.
-[x] Gamepad. Ambiente con bucle de 510 s y pausa automática.
-[x] PlayScreen con capítulos, changelogs, blackout y salida dramática.
-[x] Rehacer el menú de pausa: filas, interruptor, confirmación con
-    confirm_font, descripciones de presets y destello de salida.
-[x] Splash MFL al iniciar (logo, carga de ~4.4 s, texto de estado en inglés,
-    grano, pie de marca).
-[x] Changelog con scroll. Chapters con hover, PLAY con transición y SKIP en el
-    blackout.
-[x] FPS Cap como slider (25–800 + Unlimited) arriba de Sensitivity, con V-Sync
-    automático off al moverlo (12/12/2026).
-[x] Filtro PS2 de cámara del jugador (12/12/2026), en capa -1 para no afectar la UI.
-CANCELADO:
-[-] Personaje low poly y su animación (06/12/2026).
-[-] Pipeline TrenchBroom + FuncGodot (09/12/2026).
-PENDIENTE:
-[ ] Expandir el nivel en Blender (habitaciones, pasillos, coberturas, props).
-[ ] PBR en paredes y suelos. Ajustar iluminación con SSAO y luces con sombra.
-[ ] Desarrollar CHAPTER 2 (North York Moors) y CHAPTER 3 (costa de Whitby)
-    para activar sus PLAY.
-[ ] Ajustar anti-traspaso, alineación ADS y animaciones del viewmodel en pruebas.
-[ ] Overlay de cámara corporal (REC parpadeante + timestamp).
-[ ] SubViewport de baja resolución con filtro Nearest (look de cámara antigua).
-[ ] Viñeta/color adicional si hace falta (el grano del splash ya existe).
-[ ] Filtro tipo PS2 del splash (`splash_ps2_filter`): hoy solo nearest en el
-    logo y líneas de escaneo. Pixelar el texto requiere SubViewport.
-[ ] Corregir comentarios invertidos de ROW_RED y ROW_DARK en pause_menu.gd.
+DONE (summary):
+[x] Base scene, Crosshair in CanvasLayer, fisheye, Q/E, crouch, slide.
+[x] Flashlight with lag and bounce. Sprint bar and fatigue vignette.
+[x] Persistence in settings.cfg, FpsLabel, redesigned pause (v9).
+[x] Map migration to Blender -> .glb.
+[x] Third person with V (removed on 12/12/2026).
+[x] Simplified ammo HUD and realistic flashlight (12/12/2026).
+[x] 3D viewmodel, aiming, recoil, reloading, bullet marks.
+[x] Gamepad. Ambience with a 510 s loop and automatic pause.
+[x] PlayScreen with chapters, changelogs, blackout, and dramatic exit.
+[x] Rebuilt pause menu: rows, toggle, confirmation with confirm_font, preset
+    descriptions, and exit flash.
+[x] MFL splash on startup (logo, ~4.4 s load, English status text, grain,
+    brand footer).
+[x] Changelog with scroll. Chapters with hover, PLAY with transition, and SKIP in the blackout.
+[x] FPS Cap as a slider (25–800 + Unlimited) above Sensitivity, with V-Sync
+    automatically turned off when moved (12/12/2026).
+[x] Camera PS2 filter for the player (12/12/2026), at layer -1 so it does not affect UI.
+[x] Circular bullet holes, muzzle smoke, impact smoke with a soft puff system,
+    stronger recoil, toned-down muzzle light, and prewarmed firing effects
+    to remove first-shot hitch (12/12/2026).
+[x] PS2 filter sharpness raised 20% (low_res 448×336 -> 537.6×403.2), with color
+    levels and dithering unchanged (12/12/2026).
+CANCELLED:
+[-] Low-poly character and its animation (06/12/2026).
+[-] TrenchBroom + FuncGodot pipeline (09/12/2026).
+PENDING:
+[ ] Expand the level in Blender (rooms, corridors, cover, props).
+[ ] PBR on walls and floors. Adjust lighting with SSAO and shadow-casting lights.
+[ ] Develop CHAPTER 2 (North York Moors) and CHAPTER 3 (Whitby coast)
+    to activate their PLAY.
+[ ] Adjust anti-clipping, ADS alignment, and viewmodel animations during testing.
+[ ] Body camera overlay (blinking REC + timestamp).
+[ ] Low-resolution SubViewport with Nearest filter (old camera look).
+[ ] Additional vignette/color if needed (the splash grain already exists).
+[ ] PS2-style filter on the splash (`splash_ps2_filter`): today only nearest on
+    the logo and scan lines. Pixelating the text requires a SubViewport.
+[ ] Fix the inverted ROW_RED and ROW_DARK comments in pause_menu.gd.
+[ ] Suggested: preload firing audio (exported streams) to avoid first-shot
+    stalls from loading.
+[ ] Suggested: pool the bullet spark OmniLight3D instead of creating one per shot
+    (possible remaining hitch).
+[ ] Check the PS2 filter's resolution in-game (if too soft or too sharp, try a
+    value near (500, 375)).
 
 ---------------------------------------------------------------------
-8. HISTORIAL: DECISIONES Y LECCIONES (NO REPETIR)
+8. HISTORY: DECISIONS AND LESSONS (DO NOT REPEAT)
 ---------------------------------------------------------------------
-- BLENDER: TrenchBroom + FuncGodot funcionaba, pero se migró a Blender por
-  control geométrico. Lecciones: aplicar escala antes de exportar, extruir
-  en vez de apilar cubos (dejan escalones), usar sufijos -col/-convcol,
-  y agrupar en Collections.
-- VIEWMODEL: se reemplazó el sprite 2D por Sketchfab_Scene + AnimationPlayer.
-  Una segunda animación de recarga se cortaba porque duraba más que
-  `reload_duration`. Por eso la duración se toma de la animación real.
-- GAMEPAD: usar constantes de JoyButton para gatillos da error de compilación.
-  Usar `JOY_AXIS_TRIGGER_*`.
-- AUDIO: `ambiente.wav` dura 510 s. Loop Mode = Forward, Loop End = -1.
-  No usar Detect From BPM en ambientes sin ritmo. Los players deben ser
-  PAUSABLE, no ALWAYS.
-- FONDO DEL MENÚ: un TextureRect con Full Rect limita el paneo. Usar anclajes
-  (0,0,0,0), pivote al centro y escala base 1.12. El audio del menú debe
-  excluir ambiente.wav al silenciar el mundo.
-- IMPACTOS Y RECOIL: las marcas se liberan con lifetime 6.0 s y tope 48,
-  para no acumular nodos ni perder FPS.
-- HOVER Y TWEENS: animar `position` de hijos de VBox no se ve (el contenedor
-  lo reubica). Usar `scale` o `modulate`.
-- PLAYSCREEN (splash, menú y capítulos, 11–12/12/2026):
-  * Barra roja de hover en los botones: descartada. Solo escala.
-  * Changelog: sin ScrollContainer el panel crecía fuera de pantalla. Solución:
-    ScrollContainer con altura 56% del viewport.
-  * Línea doble bajo el logo del splash: se quitó la línea de marca. Logo y
-    carga iban en el mismo VBox y el logo subía. Ahora la carga va anclada abajo.
-  * Halo rojo detrás del logo: rompía el negro total. Se quitó.
-  * Filtro PS2 con hint_screen_texture: capturaba el 3D que había debajo del
-    splash y dejaba la pantalla estancada. Se eliminó. No usar SCREEN_TEXTURE en
-    una capa de UI que debe desaparecer.
-  * Filtro PS2 de cámara (12/12/2026): en la primera versión estaba en capa 100
-    y pixelaba también el splash y los menús. Solución: capa -1, de modo que solo
-    filtra el 3D. Resolución subida a 448×336 por pedido de nitidez.
-  * Botón SKIP: no existía en el script. Se añadió en código. Aparece a 1.5 s y
-    corta la carga llamando a `_enter_gameplay()`.
-  * Textos del splash en inglés (regla de UI del proyecto).
+- BLENDER: TrenchBroom + FuncGodot worked, but it was migrated to Blender for
+  geometric control. Lessons: apply scale before exporting, extrude instead of
+  stacking cubes (they leave steps), use -col/-convcol suffixes, and group into
+  Collections.
+- VIEWMODEL: the 2D sprite was replaced with Sketchfab_Scene + AnimationPlayer.
+  A second reload animation was cut off because it lasted longer than
+  `reload_duration`. That is why the duration is taken from the real animation.
+- GAMEPAD: using JoyButton constants for the triggers causes a compile error.
+  Use `JOY_AXIS_TRIGGER_*`.
+- AUDIO: `ambiente.wav` lasts 510 s. Loop Mode = Forward, Loop End = -1.
+  Do not use Detect From BPM on ambience without rhythm. Players must be
+  PAUSABLE, not ALWAYS.
+- MENU BACKGROUND: a TextureRect with Full Rect limits the pan. Use anchors
+  (0,0,0,0), pivot at the center, and base scale 1.12. Menu audio must exclude
+  ambiente.wav when muting the world.
+- IMPACTS AND RECOIL: marks are released with lifetime 6.0 s and a cap of 48,
+  so nodes do not accumulate and FPS does not drop.
+- MUZZLE LIGHT AND SMOKE (12/12/2026): the first muzzle light (energy 6.5, range
+  4.5) lit the smoke and nearby geometry so strongly it turned the area white.
+  Fix: energy 2.2, range 2.6, and unshaded smoke so lighting cannot wash it out.
+- FIRST-SHOT HITCH (12/12/2026): the first shot created the smoke texture,
+  meshes, materials, and shader variants at that moment, causing a stall. Fix:
+  `_prewarm_firing_effects()` runs once at startup and the smoke quad is cached.
+- HOVER AND TWEENS: animating `position` of children of VBox containers does not
+  show (the container repositions them). Use `scale` or `modulate`.
+- PLAYSCREEN (splash, menu, and chapters, 11–12/12/2026):
+  * Red hover bar on the buttons: discarded. Scale only.
+  * Changelog: without a ScrollContainer the panel grew off-screen. Solution:
+    ScrollContainer with height 56% of the viewport.
+  * Double line under the splash logo: the brand line was removed. The logo and
+    loading were in the same VBox and the logo moved up. Now the loading is
+    anchored at the bottom.
+  * Red halo behind the logo: it broke the total black. Removed.
+  * PS2 filter with hint_screen_texture: it captured the 3D behind the splash and
+    left the screen frozen. Removed. Do not use SCREEN_TEXTURE on a UI layer that
+    must disappear.
+  * Camera PS2 filter (12/12/2026): in the first version it was at layer 100 and
+    pixelated the splash and menus too. Solution: layer -1, so it only filters
+    the 3D. Resolution raised to 448×336 at the request for sharpness, then raised
+    20% again to 537.6×403.2 (12/12/2026).
+  * SKIP button: it did not exist in the script. It was added in code. It appears
+    at 1.5 s and cuts the loading by calling `_enter_gameplay()`.
+  * Splash texts in English (project UI rule).
 - PLAYER (12/12/2026):
-  * Tercera persona eliminada por completo (tecla V, Back del gamepad, offset de
-    cámara y comprobaciones en apuntado, recarga y disparo). No volver a
-    añadirla sin una decisión nueva del usuario.
-  * HUD de munición: la primera versión tenía barra, textos de estado y colores
-    que pulsaban; se consideró demasiado decorada. Se dejó solo el número y el
-    máximo, con golpe de escala corto. Mantener sobrio.
-- MENÚ DE PAUSA (v1 a v9):
-  * MAIN MENU y EXIT no respondían. Causa: VBoxContainer con clics fuera del
-    área visible. Solución: disposición manual.
-  * OPTIONS no respondía: los botones de la escena duplicaban a los de código.
-    Solución: `_rebuild_pause_menu_content()` limpia y reconstruye.
-  * CheckButton dejaba la fila en rojo fijo y el foco la mantenía en hover.
-    Solución: `_make_row()` + ToggleSwitch con FOCUS_NONE.
-  * Botones con `flat = false` dibujaban caja. Solución: flat = true y foco vacío.
-  * El hover quedaba pegado al cambiar de panel. Solución: `_reset_hover_visuals()`.
-  * Decisión: opciones en reposo oscuro, hover rojo. EXIT conserva texto rojo.
-  * FPS Cap: el LineEdit se cambió por slider (12/12/2026) para que el control
-    sea igual que Sensitivity. Extremo derecho = Unlimited. No volver al campo
-    de texto sin pedirlo.
-  * Decisión: el diagnóstico `_input` se mantiene hasta confirmar el
-    comportamiento final.
+  * Third person removed completely (V key, gamepad Back, camera offset, and checks
+    in aiming, reloading, and shooting). Do not add it back without a new decision
+    from the user.
+  * Ammo HUD: the first version had a bar, status texts, and pulsing colors; it was
+    considered too decorated. Only the number and the maximum were kept, with a short
+    scale punch. Keep it sober.
+- PAUSE MENU (v1 to v9):
+  * MAIN MENU and EXIT did not respond. Cause: VBoxContainer with clicks outside
+    the visible area. Solution: manual layout.
+  * OPTIONS did not respond: the scene buttons duplicated the code buttons.
+    Solution: `_rebuild_pause_menu_content()` clears and rebuilds.
+  * CheckButton left the row fixed in red and focus kept it in hover. Solution:
+    `_make_row()` + ToggleSwitch with FOCUS_NONE.
+  * Buttons with `flat = false` drew a box. Solution: flat = true and empty focus.
+  * Hover stuck when switching panels. Solution: `_reset_hover_visuals()`.
+  * Decision: options dark at rest, red on hover. EXIT keeps red text.
+  * FPS Cap: the LineEdit was changed to a slider (12/12/2026) so the control matches
+    Sensitivity. Far right = Unlimited. Do not go back to the text field without a request.
+  * Decision: the `_input` diagnostic stays until the final behavior is confirmed.
 =====================================================================
