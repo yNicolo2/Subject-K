@@ -126,6 +126,15 @@ extends CharacterBody3D
 @export var bullet_smoke_color := Color(0.62, 0.62, 0.6, 0.38)
 @export var bullet_smoke_duration := 0.9
 @export var bullet_smoke_max_radius := 0.09
+@export_group("Optimización")
+## Distancia (m) a partir de la cual los MeshInstance3D del mapa dejan de dibujarse.
+@export var cull_distance := 220.0
+## Margen (m) extra antes de ocultar, para evitar parpadeo en el borde.
+@export var cull_margin := 12.0
+## Color de la niebla de distancia (Minecraft-style).
+@export var fog_color := Color(0.62, 0.66, 0.72)
+## Fracción de cull_distance donde empieza a notarse la niebla.
+@export_range(0.0, 1.0) var fog_start_ratio := 0.55
 @export_group("Humo de boca (Muzzle smoke)")
 @export var muzzle_smoke_enabled := true
 @export var muzzle_smoke_puffs := 3
@@ -850,6 +859,49 @@ func _make_smoke_material(color: Color) -> StandardMaterial3D:
 
 # Builds shared resources and compiles the shaders used by firing effects
 # before the first shot, so the first trigger pull does not hitch.
+# Distance culling for static map meshes. Frustum culling is already automatic
+# in Godot; this adds a far cutoff with a margin. Meshes that already have a
+# visibility range set in the editor are left untouched.
+func _setup_distance_culling() -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+	var map_root: Node = scene_root.find_child("MapaBlender", true, false)
+	if map_root == null:
+		map_root = scene_root
+	var stack: Array[Node] = [map_root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n == self:
+			continue
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.visibility_range_end <= 0.0:
+				mi.visibility_range_begin = 0.0
+				mi.visibility_range_end = cull_distance
+				mi.visibility_range_end_margin = cull_margin
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		for child in n.get_children():
+			stack.push_back(child)
+
+
+# Linear depth fog that becomes fully opaque just before chunks get culled,
+# so distant map pop-in is hidden. Edits the scene's WorldEnvironment.
+func _setup_fog() -> void:
+	var scene_root: Node = get_tree().current_scene
+	if scene_root == null:
+		return
+	var we := scene_root.find_child("WorldEnvironment", true, false) as WorldEnvironment
+	if we == null or we.environment == null:
+		return
+	var env: Environment = we.environment
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = fog_color
+	env.fog_depth_end = maxf(cull_distance - cull_margin, 1.0)
+	env.fog_depth_begin = env.fog_depth_end * fog_start_ratio
+
+
 func _prewarm_firing_effects() -> void:
 	if camera == null:
 		return
@@ -1008,6 +1060,8 @@ func _ready() -> void:
 	_setup_muzzle_light()
 	_setup_bullet_impact_resources()
 	call_deferred("_prewarm_firing_effects")
+	call_deferred("_setup_distance_culling")
+	call_deferred("_setup_fog")
 	_setup_audio_players()
 	_setup_ammo_hud()
 
